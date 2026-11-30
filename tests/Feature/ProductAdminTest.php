@@ -112,4 +112,33 @@ class ProductAdminTest extends TestCase
         // A fixed price is needed otherwise.
         $this->postJson('/products', $base + ['name' => 'Kurta'])->assertStatus(422)->assertJsonValidationErrors('price');
     }
+
+    public function test_a_donations_suggested_amounts_fit_its_minimum_and_maximum(): void
+    {
+        $mine = $this->makeOrganisation('Alpha');
+        $this->actingAs($this->memberOf($mine, 'admin'));
+        $base = ['organisation_id' => $mine->id, 'type' => 'donation', 'kind' => 'virtual', 'name' => 'Donation', 'custom_amount' => true, 'min_amount' => 1000, 'max_amount' => 10000];
+
+        // The minimum is ₹1,000: ₹100 can't be suggested; above the maximum neither.
+        $this->postJson('/products', $base + ['donation_amounts' => '100, 1000, 2000'])->assertStatus(422)
+            ->assertJsonPath('errors.donation_amounts.0', '₹100 is outside what this donation accepts (₹1,000 to ₹10,000). Change the amounts or the minimum / maximum.');
+        $this->postJson('/products', $base + ['donation_amounts' => '1000, 20000'])->assertStatus(422)->assertJsonValidationErrors('donation_amounts');
+        // The highlighted amount must be one of them.
+        $this->postJson('/products', $base + ['donation_amounts' => '1000, 2000', 'donation_highlight' => 1500])->assertStatus(422)->assertJsonValidationErrors('donation_highlight');
+        $this->postJson('/products', $base + ['donation_amounts' => 'lots'])->assertStatus(422)->assertJsonValidationErrors('donation_amounts');
+
+        // Within the limits: kept cleaned and sorted, with the highlight and the message.
+        $this->postJson('/products', $base + ['donation_amounts' => '5,000  1000, 2000, 1000', 'donation_highlight' => 2000, 'donation_message' => 'Your gift funds scholarships.'])->assertCreated();
+        $donation = Product::where('name', 'Donation')->firstOrFail();
+        $this->assertSame([1000.0, 2000.0, 5000.0], $donation->suggestedAmounts());
+        $this->assertSame(2000.0, $donation->highlightedAmount());
+        $this->assertSame('Your gift funds scholarships.', $donation->donationMessage());
+        $this->getJson("/products/data/{$donation->uid}")->assertJsonPath('response_schema.data.donation_amounts', '1000, 2000, 5000');
+
+        // Indian digit grouping reads as one amount.
+        $this->assertSame([100000.0, 200000.0], Product::parseAmounts('1,00,000, 2,00,000'));
+        // The minimum raised later: amounts below it are no longer offered.
+        $donation->update(['min_amount' => 2000]);
+        $this->assertSame([2000.0, 5000.0], $donation->fresh()->suggestedAmounts());
+    }
 }

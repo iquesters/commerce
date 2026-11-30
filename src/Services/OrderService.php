@@ -42,52 +42,11 @@ class OrderService
         $by = $options['by'] ?? null;
 
         $order = DB::transaction(function () use ($organisation, $buyer, $items, $options, $admin, $by) {
-            $lines = [];
-            $reservations = [];
-            $sort = 0;
-
-            foreach (array_values($items) as $i => $item) {
-                $product = $this->product($organisation, $item['product'] ?? null, "items.{$i}");
-                $quantity = max(1, (int) ($item['quantity'] ?? 1));
-                $meta = (array) ($item['meta'] ?? []);
-                $this->assertBuyable($product, $admin, "items.{$i}");
-
-                if ($product->isBundle()) {
-                    $bundleItems = $product->bundleItems()->with('product')->get();
-                    if ($bundleItems->isEmpty()) {
-                        throw OrderException::for("items.{$i}", "{$product->name} has no items.");
-                    }
-                    $reservations[$product->id] = ($reservations[$product->id] ?? 0) + $quantity;
-                    foreach ($bundleItems as $bundleItem) {
-                        $inner = $bundleItem->product;
-                        if (! $inner) {
-                            throw OrderException::for("items.{$i}", "An item of {$product->name} no longer exists.");
-                        }
-                        $count = $quantity * max(1, (int) $bundleItem->quantity);
-                        $reservations[$inner->id] = ($reservations[$inner->id] ?? 0) + $count;
-                        $own = (float) $inner->price;
-                        $paid = (float) $bundleItem->price_in_bundle;
-                        $lines[] = $this->line($inner, $count, $own, max(0, $own - $paid), $paid, $meta + ['bundle' => $product->name], $sort++, $product->id);
-                    }
-
-                    continue;
-                }
-
-                if ($product->custom_amount) {
-                    $amount = $this->customAmount($product, $item['amount'] ?? null, "items.{$i}");
-                    $lines[] = $this->line($product, $quantity, $amount, 0, $amount, $meta, $sort++);
-                } else {
-                    $price = (float) $product->price;
-                    $lines[] = $this->line($product, $quantity, $price, 0, $price, $meta, $sort++);
-                }
-                $reservations[$product->id] = ($reservations[$product->id] ?? 0) + $quantity;
-            }
+            [$lines, $reservations] = $this->buildLines($organisation, $items, $admin);
 
             $this->reserve($reservations);
 
-            $subtotal = array_sum(array_map(fn ($l) => $l['unit_price'] * $l['quantity'], $lines));
-            $discount = array_sum(array_map(fn ($l) => $l['discount'] * $l['quantity'], $lines));
-            $total = array_sum(array_map(fn ($l) => $l['line_total'], $lines));
+            [$subtotal, $discount, $total] = $this->totals($lines);
 
             $order = Order::create([
                 'organisation_id' => $organisation->id,
@@ -134,6 +93,174 @@ class OrderService
     }
 
     /** Proof of payment sent (the payment module). */
+    /**
+     * The order's lines and the stock they hold, from the items (a bundle
+     * becomes its items, each at its price in the bundle).
+     *
+     * @return array{0: array<int, array>, 1: array<int, int>} [lines, product id => quantity to hold]
+     */
+    private function buildLines(Organisation $organisation, array $items, bool $admin): array
+    {
+        $lines = [];
+        $reservations = [];
+        $sort = 0;
+
+        foreach (array_values($items) as $i => $item) {
+            $product = $this->product($organisation, $item['product'] ?? null, "items.{$i}");
+            $quantity = max(1, (int) ($item['quantity'] ?? 1));
+            $meta = (array) ($item['meta'] ?? []);
+            $this->assertBuyable($product, $admin, "items.{$i}");
+
+            if ($product->isBundle()) {
+                $bundleItems = $product->bundleItems()->with('product')->get();
+                if ($bundleItems->isEmpty()) {
+                    throw OrderException::for("items.{$i}", "{$product->name} has no items.");
+                }
+                $reservations[$product->id] = ($reservations[$product->id] ?? 0) + $quantity;
+                foreach ($bundleItems as $bundleItem) {
+                    $inner = $bundleItem->product;
+                    if (! $inner) {
+                        throw OrderException::for("items.{$i}", "An item of {$product->name} no longer exists.");
+                    }
+                    $count = $quantity * max(1, (int) $bundleItem->quantity);
+                    $reservations[$inner->id] = ($reservations[$inner->id] ?? 0) + $count;
+                    $own = (float) $inner->price;
+                    $paid = (float) $bundleItem->price_in_bundle;
+                    $lines[] = $this->line($inner, $count, $own, max(0, $own - $paid), $paid, $meta + ['bundle' => $product->name], $sort++, $product->id);
+                }
+
+                continue;
+            }
+
+            if ($product->custom_amount) {
+                $amount = $this->customAmount($product, $item['amount'] ?? null, "items.{$i}");
+                $lines[] = $this->line($product, $quantity, $amount, 0, $amount, $meta, $sort++);
+            } else {
+                $price = (float) $product->price;
+                $lines[] = $this->line($product, $quantity, $price, 0, $price, $meta, $sort++);
+            }
+            $reservations[$product->id] = ($reservations[$product->id] ?? 0) + $quantity;
+        }
+
+        return [$lines, $reservations];
+    }
+
+    /** @return array{0: float, 1: float, 2: float} [subtotal, discount, total] */
+    private function totals(array $lines): array
+    {
+        return [
+            array_sum(array_map(fn ($l) => $l['unit_price'] * $l['quantity'], $lines)),
+            array_sum(array_map(fn ($l) => $l['discount'] * $l['quantity'], $lines)),
+            array_sum(array_map(fn ($l) => $l['line_total'], $lines)),
+        ];
+    }
+
+    /**
+     * Change an order before it is paid: its lines become the items, at today's
+     * prices; the stock it held is given back and the new lines' taken, all at
+     * once (sold out: nothing changes). Only while it is changeable (waiting for
+     * payment, the payer not yet gone on to pay). Same order: its number and
+     * pay link stay. Nothing left to pay: paid straight away.
+     *
+     * @throws OrderException
+     */
+    public function change(Order $order, array $items, array $options = []): Order
+    {
+        if ($items === []) {
+            throw OrderException::for('items', 'Choose at least one item.');
+        }
+        $admin = (bool) ($options['admin'] ?? false);
+        $by = $options['by'] ?? null;
+
+        $order = DB::transaction(function () use ($order, $items, $admin, $by, $options) {
+            $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if (! $order->isChangeable()) {
+                throw OrderException::for('order', $order->paymentStarted() && $order->status === Order::STATUS_AWAITING_PAYMENT
+                    ? 'Payment has started for this order: it can no longer be changed. Please contact the organisers.'
+                    : "This order is {$order->statusLabel()}: it can't be changed.");
+            }
+            $organisation = $order->organisation;
+
+            // What it held goes back first, so its own places count as free for the new lines.
+            $this->release($order);
+            [$lines, $reservations] = $this->buildLines($organisation, $items, $admin);
+            $this->reserve($reservations);
+            [$subtotal, $discount, $total] = $this->totals($lines);
+
+            $before = (float) $order->total;
+            $order->lines()->delete();
+            foreach ($lines as $index => $line) {
+                unset($line['currency']);
+                if ($index === 0) {
+                    $line['meta'] = array_merge((array) $line['meta'], ['_reserved' => $reservations]);
+                }
+                $order->lines()->create($line);
+            }
+            $order->update([
+                'subtotal' => round($subtotal, 2),
+                'discount_total' => round($discount, 2),
+                'total' => round($total, 2),
+                'currency' => $lines[0]['currency'] ?? $order->currency,
+                'updated_by' => $by,
+            ]);
+            $money = fn ($v) => number_format((float) $v, 2);
+            $note = trim('Changed: '.$money($before).' → '.$money($total).'. '.(string) ($options['note'] ?? ''));
+            $this->history($order, $order->status, $order->status, $note, $by);
+
+            return $order;
+        });
+
+        static::logInfo('Order changed', ['order' => $order->reference, 'total' => (string) $order->total, 'by' => $by]);
+
+        if ((float) $order->total <= 0) {
+            return $this->markPaid($order, 'Nothing to pay', $by);
+        }
+
+        return $order->fresh('lines');
+    }
+
+    /** The payer goes on to pay ("Continue to payment"): from now on the order can't change. */
+    public function startPayment(Order $order, ?int $by = null): Order
+    {
+        if ($order->payment_started_at === null && $order->status === Order::STATUS_AWAITING_PAYMENT) {
+            $order->forceFill(['payment_started_at' => now(), 'updated_by' => $by])->save();
+            $this->history($order, $order->status, $order->status, 'Payment started: the order can no longer be changed.', $by);
+        }
+
+        return $order->fresh();
+    }
+
+    /**
+     * An admin lets the payer change the order again: only while no payment
+     * details were sent (waiting for payment, not under review or rejected).
+     *
+     * @throws OrderException
+     */
+    public function unlockPayment(Order $order, ?int $by = null): Order
+    {
+        if ($order->status !== Order::STATUS_AWAITING_PAYMENT) {
+            throw OrderException::for('order', "This order is {$order->statusLabel()}: payment details were sent, so it can't be unlocked.");
+        }
+        if ($order->payment_started_at !== null) {
+            $order->forceFill(['payment_started_at' => null, 'updated_by' => $by])->save();
+            $this->history($order, $order->status, $order->status, 'Unlocked for changes.', $by);
+        }
+
+        return $order->fresh();
+    }
+
+    /** Give back the stock the order holds (kept on its first line). */
+    private function release(Order $order): void
+    {
+        $reserved = (array) ($order->lines()->orderBy('id')->first()?->meta['_reserved'] ?? []);
+        foreach ($reserved as $productId => $quantity) {
+            $product = Product::query()->whereKey($productId)->lockForUpdate()->first();
+            if ($product && $product->track_stock) {
+                $product->forceFill(['stock_reserved' => max(0, (int) $product->stock_reserved - (int) $quantity)])->save();
+            }
+        }
+    }
+
     public function markUnderReview(Order $order, ?string $note = null, ?int $by = null): Order
     {
         return $this->move($order, Order::STATUS_UNDER_REVIEW, $note, $by);
@@ -178,13 +305,7 @@ class OrderService
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertMove($order, Order::STATUS_CANCELLED);
             $from = $order->status;
-            $reserved = (array) ($order->lines()->orderBy('id')->first()?->meta['_reserved'] ?? []);
-            foreach ($reserved as $productId => $quantity) {
-                $product = Product::query()->whereKey($productId)->lockForUpdate()->first();
-                if ($product && $product->track_stock) {
-                    $product->forceFill(['stock_reserved' => max(0, (int) $product->stock_reserved - (int) $quantity)])->save();
-                }
-            }
+            $this->release($order);
             $order->update(['status' => Order::STATUS_CANCELLED, 'updated_by' => $by]);
             $this->history($order, $from, Order::STATUS_CANCELLED, $reason, $by);
 

@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.1.0] – 2026-11-30
+
+### Added (asking for a donation)
+- **Suggested amounts on a donation product** (product form, type Donation): *Suggested amounts* (e.g. *500, 1000, 2000*, up to 6), *Highlight this amount* (one of them, marked *Suggested*) and *Why give* (a line shown with them). Kept as product metas `donation_amounts`, `donation_highlight`, `donation_message`. Each amount must be within the product's minimum and maximum (with a ₹1,000 minimum, ₹100 is refused); if the limits change later, amounts outside them are no longer offered. `Product::suggestedAmounts()`, `highlightedAmount()`, `donationMessage()`, `formatAmount()`, `parseAmounts()` (reads *1,000* and *1,00,000* as one amount).
+
+### Added (change before paying, then fixed)
+- **`OrderService::change($order, $items)`**: an order waiting for payment gets new lines at today's prices — the stock it held is given back and the new lines' taken in one step (sold out: nothing changes); same order, number and pay link; history *Changed: 1,200.00 → 1,800.00*. Line building is shared with `create()`.
+- **`startPayment()`** ("Continue to payment") and **`unlockPayment()`** (admins; only while waiting for payment, i.e. no payment details sent). New column `orders.payment_started_at` (migration `2026_11_30_000002_add_payment_started_at_to_orders`); orders already waiting for payment count as started (some may have been paid by UPI already). `Order::isChangeable()`, `paymentStarted()`.
+
 ## [2.0.0] – 2026-11-27
 
 ### Added (showing an order)

@@ -32,6 +32,70 @@ class OrderTest extends TestCase
         return [$pass, $membership, $bundle];
     }
 
+    public function test_an_order_changes_before_payment_starts_and_then_stays(): void
+    {
+        $organisation = $this->makeOrganisation();
+        [$pass, $membership, $bundle] = $this->meetProducts($organisation);
+        // 3 passes in all.
+        $pass->forceFill(['track_stock' => true, 'stock_quantity' => 3])->save();
+
+        $order = $this->orders()->create($organisation, ['name' => 'Rahul Sen'], [
+            ['product' => $bundle, 'meta' => ['person' => 'Rahul']],
+            ['product' => $pass, 'meta' => ['person' => 'Priya']],
+        ]);
+        $this->assertSame([2, '1200.00'], [(int) $pass->fresh()->stock_reserved, $order->total]);
+        $this->assertTrue($order->isChangeable());
+
+        // Add a guest: same order, same number, today's prices; its own places count as free.
+        $changed = $this->orders()->change($order, [
+            ['product' => $bundle, 'meta' => ['person' => 'Rahul']],
+            ['product' => $pass, 'meta' => ['person' => 'Priya']],
+            ['product' => $pass, 'meta' => ['person' => 'Amit']],
+        ], ['note' => 'Added Amit.']);
+        $this->assertSame([$order->id, $order->reference, '1800.00'], [$changed->id, $changed->reference, $changed->total]);
+        $this->assertSame(3, (int) $pass->fresh()->stock_reserved);
+        $this->assertSame(4, $changed->lines()->count());
+        $this->assertStringContainsString('Changed: 1,200.00 → 1,800.00. Added Amit.', $changed->histories()->get()->last()->note);
+
+        // Sold out for one more: nothing changes (the order keeps what it had).
+        try {
+            $this->orders()->change($changed, [
+                ['product' => $bundle], ['product' => $pass], ['product' => $pass], ['product' => $pass],
+            ]);
+            $this->fail('Sold out.');
+        } catch (OrderException $e) {
+            $this->assertStringContainsString('Meet pass', $e->getMessage());
+        }
+        $this->assertSame([3, '1800.00', 4], [(int) $pass->fresh()->stock_reserved, $changed->fresh()->total, $changed->lines()->count()]);
+
+        // Remove a guest: the place goes back.
+        $this->orders()->change($changed, [['product' => $bundle, 'meta' => ['person' => 'Rahul']], ['product' => $pass, 'meta' => ['person' => 'Priya']]]);
+        $this->assertSame([2, '1200.00'], [(int) $pass->fresh()->stock_reserved, $changed->fresh()->total]);
+
+        // "Continue to payment": no more changes.
+        $started = $this->orders()->startPayment($changed->fresh());
+        $this->assertTrue($started->paymentStarted());
+        $this->assertFalse($started->isChangeable());
+        $this->expectException(OrderException::class);
+        $this->orders()->change($started, [['product' => $pass]]);
+    }
+
+    public function test_an_admin_unlocks_only_while_no_payment_details_were_sent(): void
+    {
+        $organisation = $this->makeOrganisation();
+        [$pass] = $this->meetProducts($organisation);
+        $order = $this->orders()->startPayment($this->orders()->create($organisation, [], [['product' => $pass]]));
+
+        $unlocked = $this->orders()->unlockPayment($order);
+        $this->assertTrue($unlocked->isChangeable());
+        $this->assertSame('Unlocked for changes.', $unlocked->histories()->get()->last()->note);
+
+        // Payment details sent (under review): it stays.
+        $this->orders()->markUnderReview($this->orders()->startPayment($unlocked));
+        $this->expectException(OrderException::class);
+        $this->orders()->unlockPayment($order->fresh());
+    }
+
     public function test_a_bundle_becomes_one_line_per_item_with_its_discount_and_the_reference_counts_up(): void
     {
         $organisation = $this->makeOrganisation();

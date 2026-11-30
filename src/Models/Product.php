@@ -152,6 +152,36 @@ class Product extends Model
         };
     }
 
+    /**
+     * How long it is valid, in words for buyers: "valid 1 Jan 2027 – 31 Dec 2027",
+     * "valid until 31 Dec 2027", "valid for 1 year from payment"; null when it has no validity.
+     */
+    public function validityText(): ?string
+    {
+        if ($this->validity === self::VALIDITY_FIXED) {
+            $from = $this->valid_from?->format('j M Y');
+            $until = $this->valid_until?->format('j M Y');
+
+            return match (true) {
+                $from && $until => "valid {$from} – {$until}",
+                (bool) $until => "valid until {$until}",
+                (bool) $from => "valid from {$from}",
+                default => null,
+            };
+        }
+        if ($this->validity === self::VALIDITY_DURATION && $this->valid_for) {
+            $unit = match ($this->valid_unit) {
+                'days' => 'day',
+                'years' => 'year',
+                default => 'month',
+            };
+
+            return 'valid for '.$this->valid_for.' '.$unit.($this->valid_for === 1 ? '' : 's').' from payment';
+        }
+
+        return null;
+    }
+
     /** A donation product's setting: offered (optional amount) before every paid checkout of its organisation. */
     public const META_OFFER_WITH_EVERY_ORDER = 'offer_with_every_order';
 
@@ -173,10 +203,88 @@ class Product extends Model
     public function amountLimitsText(): string
     {
         ['min' => $min, 'max' => $max] = $this->amountLimits();
-        $symbol = strtoupper((string) ($this->currency ?: 'INR')) === 'INR' ? '₹' : strtoupper((string) $this->currency).' ';
-        $money = fn (float $v) => $symbol.rtrim(rtrim(number_format($v, 2), '0'), '.');
+        $money = fn (float $v) => $this->formatAmount($v);
 
         return $max !== null ? $money($min).' to '.$money($max) : $money($min).' or more';
+    }
+
+    /** A donation's suggested amounts (e.g. "500, 1000, 2000"), its highlighted one and its appeal. */
+    public const META_DONATION_AMOUNTS = 'donation_amounts';
+
+    public const META_DONATION_HIGHLIGHT = 'donation_highlight';
+
+    public const META_DONATION_MESSAGE = 'donation_message';
+
+    /** At most this many suggested amounts (a row of buttons). */
+    public const MAX_SUGGESTED_AMOUNTS = 6;
+
+    /**
+     * Amounts typed as "500, 1,000, 2000" or "1,00,000 2,00,000": the numbers
+     * above 0 (a comma inside a number groups its digits), sorted, each once.
+     *
+     * @return array<int, float>
+     */
+    public static function parseAmounts(?string $text): array
+    {
+        $amounts = [];
+        preg_match_all('/\d{1,3}(?:,\d{2,3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?/', (string) $text, $found);
+        foreach ($found[0] as $number) {
+            $value = (float) str_replace(',', '', $number);
+            if ($value > 0) {
+                $amounts[] = round($value, 2);
+            }
+        }
+        $amounts = array_values(array_unique($amounts, SORT_REGULAR));
+        sort($amounts);
+
+        return $amounts;
+    }
+
+    /**
+     * The amounts suggested to a buyer who chooses the amount (e.g. a donation's
+     * ₹500 · ₹1,000 · ₹2,000): those set on the product, within its limits.
+     *
+     * @return array<int, float>
+     */
+    public function suggestedAmounts(): array
+    {
+        if (! $this->custom_amount) {
+            return [];
+        }
+        ['min' => $min, 'max' => $max] = $this->amountLimits();
+
+        return array_values(array_filter(
+            self::parseAmounts($this->getMetaValue(self::META_DONATION_AMOUNTS)),
+            fn (float $a) => $a >= $min && ($max === null || $a <= $max),
+        ));
+    }
+
+    /** The suggested amount to highlight (marked "Suggested"), when it is one of them. */
+    public function highlightedAmount(): ?float
+    {
+        $value = $this->getMetaValue(self::META_DONATION_HIGHLIGHT);
+        if ($value === null || $value === '' || ! is_numeric($value)) {
+            return null;
+        }
+        $value = round((float) $value, 2);
+
+        return in_array($value, $this->suggestedAmounts(), true) ? $value : null;
+    }
+
+    /** The appeal shown with a donation (e.g. "Your gift funds scholarships…"), if set. */
+    public function donationMessage(): ?string
+    {
+        $text = trim((string) $this->getMetaValue(self::META_DONATION_MESSAGE));
+
+        return $text !== '' ? $text : null;
+    }
+
+    /** An amount in the product's currency, e.g. "₹1,000", "USD 12.50". */
+    public function formatAmount(float $value): string
+    {
+        $symbol = strtoupper((string) ($this->currency ?: 'INR')) === 'INR' ? '₹' : strtoupper((string) $this->currency).' ';
+
+        return $symbol.rtrim(rtrim(number_format($value, 2), '0'), '.');
     }
 
     public function offeredWithEveryOrder(): bool
