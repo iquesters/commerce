@@ -51,7 +51,7 @@ class Order extends Model
     protected $fillable = [
         'uid', 'organisation_id', 'reference', 'user_id', 'buyer_name', 'buyer_email', 'buyer_phone',
         'status', 'subtotal', 'discount_total', 'total', 'currency', 'source', 'ref_type', 'ref_id',
-        'notes', 'paid_at', 'created_by', 'updated_by',
+        'notes', 'paid_at', 'payment_started_at', 'created_by', 'updated_by',
     ];
 
     protected $casts = [
@@ -59,6 +59,7 @@ class Order extends Model
         'discount_total' => 'decimal:2',
         'total' => 'decimal:2',
         'paid_at' => 'datetime',
+        'payment_started_at' => 'datetime',
     ];
 
     protected static function booted(): void
@@ -117,6 +118,18 @@ class Order extends Model
     public function isPaid(): bool
     {
         return $this->status === self::STATUS_PAID;
+    }
+
+    /** The payer went on to pay ("Continue to payment"): its lines and total stay as they are. */
+    public function paymentStarted(): bool
+    {
+        return $this->payment_started_at !== null || $this->status !== self::STATUS_AWAITING_PAYMENT;
+    }
+
+    /** Its lines can still change: waiting for payment, and the payer hasn't gone on to pay. */
+    public function isChangeable(): bool
+    {
+        return $this->status === self::STATUS_AWAITING_PAYMENT && $this->payment_started_at === null;
     }
 
     /** Waiting for (more) payment: the buyer can still pay or send proof. */

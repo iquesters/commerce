@@ -172,6 +172,10 @@ class ProductAdminController extends Controller
             'custom_amount' => ['nullable', 'boolean'],
             // A donation: offer it with every paid order of the organisation.
             'offer_with_every_order' => ['nullable', 'boolean'],
+            // A donation's suggested amounts (e.g. "500, 1000, 2000"), the one to highlight and its appeal.
+            'donation_amounts' => ['nullable', 'string', 'max:200'],
+            'donation_highlight' => ['nullable', 'numeric', 'gt:0'],
+            'donation_message' => ['nullable', 'string', 'max:500'],
             'min_amount' => ['nullable', 'numeric', 'min:0'],
             'max_amount' => ['nullable', 'numeric', 'min:0', 'gte:min_amount'],
             // Bundle items.
@@ -219,6 +223,7 @@ class ProductAdminController extends Controller
         if (! $data['custom_amount']) {
             $data['min_amount'] = $data['max_amount'] = null;
         }
+        $this->checkSuggestedAmounts($data);
 
         $items = null;
         if ($data['type'] === 'bundle') {
@@ -246,13 +251,61 @@ class ProductAdminController extends Controller
         return [$data, $items];
     }
 
+    /**
+     * A donation's suggested amounts must be ones it accepts: none below its
+     * minimum (e.g. no ₹100 when the minimum is ₹1,000) or above its maximum;
+     * the highlighted one must be among them. Kept as text, cleaned ("500, 1000").
+     */
+    private function checkSuggestedAmounts(array &$data): void
+    {
+        $text = trim((string) ($data['donation_amounts'] ?? ''));
+        $highlight = $data['donation_highlight'] ?? null;
+        if (($data['type'] ?? null) !== 'donation' || ! $data['custom_amount']) {
+            $data['donation_amounts'] = $data['donation_highlight'] = $data['donation_message'] = null;
+
+            return;
+        }
+        $amounts = Product::parseAmounts($text);
+        if ($text !== '' && $amounts === []) {
+            throw ValidationException::withMessages(['donation_amounts' => 'Enter amounts as numbers, e.g. 500, 1000, 2000.']);
+        }
+        if (count($amounts) > Product::MAX_SUGGESTED_AMOUNTS) {
+            throw ValidationException::withMessages(['donation_amounts' => 'Suggest at most '.Product::MAX_SUGGESTED_AMOUNTS.' amounts.']);
+        }
+        $limits = (new Product([
+            'min_amount' => $data['min_amount'] ?? null,
+            'max_amount' => $data['max_amount'] ?? null,
+            'currency' => $data['currency'] ?? null,
+        ]))->amountLimits();
+        $money = fn (float $v) => (new Product(['currency' => $data['currency'] ?? null]))->formatAmount($v);
+        $outside = array_filter($amounts, fn (float $a) => $a < $limits['min'] || ($limits['max'] !== null && $a > $limits['max']));
+        if ($outside !== []) {
+            $range = $limits['max'] !== null ? $money($limits['min']).' to '.$money($limits['max']) : $money($limits['min']).' or more';
+            throw ValidationException::withMessages(['donation_amounts' => implode(', ', array_map($money, $outside))
+                .(count($outside) === 1 ? ' is' : ' are').' outside what this donation accepts ('.$range.'). Change the amounts or the minimum / maximum.']);
+        }
+        if ($highlight !== null && $highlight !== '' && ! in_array(round((float) $highlight, 2), $amounts, true)) {
+            throw ValidationException::withMessages(['donation_highlight' => 'Highlight one of the suggested amounts ('.($amounts ? implode(', ', array_map($money, $amounts)) : 'none yet').').']);
+        }
+        $data['donation_amounts'] = $amounts ? implode(', ', array_map(fn (float $a) => rtrim(rtrim(number_format($a, 2, '.', ''), '0'), '.'), $amounts)) : null;
+        $data['donation_highlight'] = $highlight !== null && $highlight !== '' ? rtrim(rtrim(number_format((float) $highlight, 2, '.', ''), '0'), '.') : null;
+        $message = trim((string) ($data['donation_message'] ?? ''));
+        $data['donation_message'] = $message !== '' ? $message : null;
+    }
+
     /** Save a product and, for a bundle, its items (replaced). */
     private function saveProduct(Request $request, array $data, ?array $items, ?Product $product = null): Product
     {
         $offer = $request->boolean('offer_with_every_order') && ($data['type'] ?? null) === 'donation';
-        unset($data['offer_with_every_order']);
+        // The donation's suggestions (metas; checked in checkSuggestedAmounts()).
+        $donationMetas = [
+            Product::META_DONATION_AMOUNTS => $data['donation_amounts'] ?? null,
+            Product::META_DONATION_HIGHLIGHT => $data['donation_highlight'] ?? null,
+            Product::META_DONATION_MESSAGE => $data['donation_message'] ?? null,
+        ];
+        unset($data['offer_with_every_order'], $data['donation_amounts'], $data['donation_highlight'], $data['donation_message']);
 
-        return DB::transaction(function () use ($request, $data, $items, $product, $offer) {
+        return DB::transaction(function () use ($request, $data, $items, $product, $offer, $donationMetas) {
             $userId = (int) $request->user()->id;
             if ($product) {
                 $product->update($data + ['updated_by' => $userId]);
@@ -268,8 +321,18 @@ class ProductAdminController extends Controller
                 $product->bundleItems()->delete();
             }
             // The donation setting (a meta); touched so modules that follow products (e.g. event forms) see it.
+            $changed = false;
             if ($product->getMetaValue(Product::META_OFFER_WITH_EVERY_ORDER) !== ($offer ? '1' : '0')) {
                 $product->setMetaValue(Product::META_OFFER_WITH_EVERY_ORDER, $offer ? '1' : '0');
+                $changed = true;
+            }
+            foreach ($donationMetas as $key => $value) {
+                if ((string) $product->getMetaValue($key) !== (string) $value) {
+                    $product->setMetaValue($key, (string) $value);
+                    $changed = true;
+                }
+            }
+            if ($changed) {
                 $product->touch();
             }
 
@@ -339,6 +402,9 @@ class ProductAdminController extends Controller
             'stock_label' => $product->track_stock ? $product->stockLeft().' of '.$product->stock_quantity.' left' : 'No limit',
             'custom_amount' => (bool) $product->custom_amount,
             'offer_with_every_order' => $product->offeredWithEveryOrder(),
+            'donation_amounts' => $product->getMetaValue(Product::META_DONATION_AMOUNTS),
+            'donation_highlight' => $product->getMetaValue(Product::META_DONATION_HIGHLIGHT),
+            'donation_message' => $product->getMetaValue(Product::META_DONATION_MESSAGE),
             'min_amount' => $product->min_amount,
             'max_amount' => $product->max_amount,
             'bundle_items' => $product->type === 'bundle'
