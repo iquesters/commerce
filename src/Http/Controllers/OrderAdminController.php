@@ -117,8 +117,8 @@ class OrderAdminController extends Controller
             'status_label' => $order->statusLabel(),
             'source' => $order->source,
             'lines' => $order->lines_count ?? $order->lines()->count(),
-            'created_at' => $order->created_at?->format('Y-m-d H:i'),
-            'paid_at' => $order->paid_at?->format('Y-m-d H:i'),
+            'created_at' => (\Iquesters\Foundation\Support\LocalTime::show($order->created_at, 'datetime') ?: null),
+            'paid_at' => (\Iquesters\Foundation\Support\LocalTime::show($order->paid_at, 'datetime') ?: null),
             'can_cancel' => $order->canMoveTo(Order::STATUS_CANCELLED) ? '1' : '0',
         ];
     }

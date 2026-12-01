@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Dates and times shown the way each viewer wants** (their time zone, date format and clock; foundation `LocalTime`): Orders' created and paid times, products' and discounts' created times, an order's history. Needs foundation 2.3. Stored times stay UTC; dates on their own (no time of day) are shown in the person's date format.
+
+## [2.1.0] – 2026-11-30
+
 ## [2.1.0] – 2026-11-30
 
 ### Added (asking for a donation)

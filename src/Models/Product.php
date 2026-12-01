@@ -159,8 +159,8 @@ class Product extends Model
     public function validityText(): ?string
     {
         if ($this->validity === self::VALIDITY_FIXED) {
-            $from = $this->valid_from?->format('j M Y');
-            $until = $this->valid_until?->format('j M Y');
+            $from = \Iquesters\Foundation\Support\LocalTime::date($this->valid_from) ?: null;
+            $until = \Iquesters\Foundation\Support\LocalTime::date($this->valid_until) ?: null;
 
             return match (true) {
                 $from && $until => "valid {$from} – {$until}",

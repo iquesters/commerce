@@ -34,7 +34,7 @@
                                 <div class="text-muted">{{ $meta->except('bundle')->map(fn ($v, $k) => \Illuminate\Support\Str::headline($k).': '.(is_bool($v) ? ($v ? 'Yes' : 'No') : (is_scalar($v) ? $v : json_encode($v))))->implode(' · ') }}</div>
                             @endif
                             @if ($line->valid_until)
-                                <div class="text-muted">Valid {{ $line->valid_from?->format('j M Y') }} – {{ $line->valid_until->format('j M Y') }}</div>
+                                <div class="text-muted">Valid {{ \Iquesters\Foundation\Support\LocalTime::date($line->valid_from) }} – {{ \Iquesters\Foundation\Support\LocalTime::date($line->valid_until) }}</div>
                             @endif
                         </td>
                         <td class="text-end">{{ $line->quantity }}</td>
@@ -58,7 +58,7 @@
     <ul class="list-unstyled mb-0">
         @foreach ($order->histories as $history)
             <li>
-                {{ $history->created_at?->format('j M Y, g:i A') }}:
+                {{ \Iquesters\Foundation\Support\LocalTime::show($history->created_at, 'datetime') }}:
                 <span class="fw-semibold">{{ \Iquesters\Commerce\Models\Order::LABELS[$history->to_status] ?? $history->to_status }}</span>
                 @if ($history->note) · {{ $history->note }} @endif
             </li>

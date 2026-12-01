@@ -414,7 +414,7 @@ class ProductAdminController extends Controller
                     'price_in_bundle' => $item->price_in_bundle,
                 ])->all()
                 : [],
-            'created_at' => $product->created_at?->format('Y-m-d H:i'),
+            'created_at' => (\Iquesters\Foundation\Support\LocalTime::show($product->created_at, 'datetime') ?: null),
         ];
     }
 
@@ -438,7 +438,7 @@ class ProductAdminController extends Controller
             'max_uses_per_user' => $discount->max_uses_per_user,
             'used' => (int) ($discount->redemptions_count ?? 0),
             'status' => $discount->status,
-            'created_at' => $discount->created_at?->format('Y-m-d H:i'),
+            'created_at' => (\Iquesters\Foundation\Support\LocalTime::show($discount->created_at, 'datetime') ?: null),
         ];
     }
 
