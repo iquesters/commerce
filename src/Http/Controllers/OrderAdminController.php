@@ -12,6 +12,7 @@ use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Support\ProductAccess;
 use Iquesters\Foundation\System\Http\ApiResponse;
+use Iquesters\Organisation\Models\Organisation;
 use Iquesters\Organisation\Support\OrganisationContext;
 
 /**
@@ -43,11 +44,23 @@ class OrderAdminController extends Controller
         $offset = max(0, (int) $request->query('offset', 0));
         $length = min(100, max(1, (int) $request->query('length', 25)));
         $total = (clone $query)->count();
-        $sort = (string) $request->query('sort', '');
-        $column = ltrim($sort, '-');
-        in_array($column, ['reference', 'total', 'status', 'created_at'], true)
-            ? $query->orderBy($column, str_starts_with($sort, '-') ? 'desc' : 'asc')
-            : $query->latest('id');
+        // The table's column → what it sorts by; ?sort=status_label,-created_at sorts by several (Shift-click).
+        $sorts = [
+            'reference' => 'orders.reference',
+            'buyer' => 'orders.buyer_name',
+            'total' => 'orders.total', 'total_label' => 'orders.total',
+            'status' => 'orders.status', 'status_label' => 'orders.status',
+            'organisation' => Organisation::query()->select('name')->whereColumn('organisations.id', 'orders.organisation_id'),
+            'created_at' => 'orders.created_at',
+        ];
+        $sorted = false;
+        foreach (array_filter(explode(',', (string) $request->query('sort', ''))) as $sort) {
+            if ($column = $sorts[ltrim($sort, '-')] ?? null) {
+                $query->orderBy($column, str_starts_with($sort, '-') ? 'desc' : 'asc');
+                $sorted = true;
+            }
+        }
+        $sorted ? $query->orderByDesc('orders.id') : $query->latest('orders.id');
 
         $rows = $query->skip($offset)->take($length)->get()->map(fn (Order $o) => $this->row($o))->all();
 
