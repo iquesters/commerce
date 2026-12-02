@@ -40,7 +40,12 @@ class ProductAdminController extends Controller
             $query->where('type', $request->query('type'));
         }
 
-        return $this->page($request, $query, ['name', 'type', 'price', 'status', 'created_at'], fn (Product $p) => $this->productRow($p));
+        return $this->page($request, $query, [
+            'name' => 'products.name', 'type' => 'products.type',
+            'price' => 'products.price', 'price_label' => 'products.price',
+            'organisation' => Organisation::query()->select('name')->whereColumn('organisations.id', 'products.organisation_id'),
+            'status' => 'products.status', 'created_at' => 'products.created_at',
+        ], fn (Product $p) => $this->productRow($p));
     }
 
     public function product(Request $request, string $uid): JsonResponse
@@ -92,7 +97,15 @@ class ProductAdminController extends Controller
             $query->whereNull('code');
         }
 
-        return $this->page($request, $query, ['name', 'code', 'value', 'valid_until', 'status', 'created_at'], fn (ProductDiscount $d) => $this->discountRow($d));
+        return $this->page($request, $query, [
+            'name' => 'product_discounts.name',
+            'code' => 'product_discounts.code', 'how' => 'product_discounts.code',
+            'value' => 'product_discounts.value', 'amount_label' => 'product_discounts.value',
+            'applies_to' => DB::raw("coalesce((select products.name from products where products.id = product_discounts.product_id), product_discounts.product_type, '')"),
+            'used' => 'redemptions_count',
+            'valid_until' => 'product_discounts.valid_until',
+            'status' => 'product_discounts.status', 'created_at' => 'product_discounts.created_at',
+        ], fn (ProductDiscount $d) => $this->discountRow($d));
     }
 
     public function discount(Request $request, string $uid): JsonResponse
@@ -442,8 +455,11 @@ class ProductAdminController extends Controller
         ];
     }
 
-    /** One page of rows, in the entity API's format (offset, length, search, sort → data + total). */
-    private function page(Request $request, Builder $query, array $sortable, callable $row): JsonResponse
+    /**
+     * One page of rows, in the entity API's format (offset, length, search, sort → data + total).
+     * $sorts: the table's column → what it sorts by; ?sort=status,-created_at sorts by several (Shift-click).
+     */
+    private function page(Request $request, Builder $query, array $sorts, callable $row): JsonResponse
     {
         $offset = max(0, (int) $request->query('offset', 0));
         $length = min(100, max(1, (int) $request->query('length', 25)));
@@ -451,14 +467,12 @@ class ProductAdminController extends Controller
 
         $sorted = false;
         foreach (array_filter(explode(',', (string) $request->query('sort', ''))) as $sort) {
-            if (in_array(ltrim($sort, '-'), $sortable, true)) {
-                $query->orderBy(ltrim($sort, '-'), str_starts_with($sort, '-') ? 'desc' : 'asc');
+            if ($column = $sorts[ltrim($sort, '-')] ?? null) {
+                $query->orderBy($column, str_starts_with($sort, '-') ? 'desc' : 'asc');
                 $sorted = true;
             }
         }
-        if (! $sorted) {
-            $query->latest('id');
-        }
+        $sorted ? $query->orderByDesc($query->getModel()->qualifyColumn('id')) : $query->latest($query->getModel()->qualifyColumn('id'));
 
         $rows = $query->skip($offset)->take($length)->get()->map($row)->all();
 
