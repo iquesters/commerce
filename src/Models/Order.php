@@ -5,8 +5,8 @@ namespace Iquesters\Commerce\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Str;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * An order: what someone buys from an organisation (lines), its total and
@@ -65,7 +65,7 @@ class Order extends Model
     protected static function booted(): void
     {
         static::creating(function (self $order) {
-            $order->uid ??= (string) Str::ulid();
+            $order->uid ??= Uid::make();
             $order->status ??= self::STATUS_AWAITING_PAYMENT;
         });
     }

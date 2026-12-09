@@ -6,8 +6,8 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Str;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Something an organisation sells: a membership, an event ticket, a bundle of
@@ -73,7 +73,7 @@ class Product extends Model
     protected static function booted(): void
     {
         static::creating(function (self $product) {
-            $product->uid ??= (string) Str::ulid();
+            $product->uid ??= Uid::make();
             $product->status ??= self::STATUS_ACTIVE;
         });
     }
