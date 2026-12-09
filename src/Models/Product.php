@@ -259,16 +259,18 @@ class Product extends Model
         ));
     }
 
-    /** The suggested amount to highlight (marked "Suggested"), when it is one of them. */
+    /** The suggested amount to highlight (marked "Suggested"): the one chosen, else the middle one. */
     public function highlightedAmount(): ?float
     {
+        $suggested = $this->suggestedAmounts();
         $value = $this->getMetaValue(self::META_DONATION_HIGHLIGHT);
-        if ($value === null || $value === '' || ! is_numeric($value)) {
-            return null;
+        if (is_numeric($value) && in_array(round((float) $value, 2), $suggested, true)) {
+            return round((float) $value, 2);
         }
-        $value = round((float) $value, 2);
 
-        return in_array($value, $this->suggestedAmounts(), true) ? $value : null;
+        // None chosen (or no longer one of the amounts): the middle one is suggested, so the
+        // buttons always point people somewhere (₹500 · ₹1,000 · ₹2,000 → ₹1,000).
+        return $suggested ? $suggested[intdiv(count($suggested) - 1, 2)] : null;
     }
 
     /** The appeal shown with a donation (e.g. "Your gift funds scholarships…"), if set. */
