@@ -140,5 +140,12 @@ class ProductAdminTest extends TestCase
         // The minimum raised later: amounts below it are no longer offered.
         $donation->update(['min_amount' => 2000]);
         $this->assertSame([2000.0, 5000.0], $donation->fresh()->suggestedAmounts());
+
+        // None highlighted: the middle amount is suggested (of two, the lower).
+        $donation->update(['min_amount' => 1]);
+        $donation->setMetaValue(Product::META_DONATION_HIGHLIGHT, null);
+        $this->assertSame(2000.0, $donation->fresh()->highlightedAmount());
+        $donation->setMetaValue(Product::META_DONATION_AMOUNTS, '500, 1000');
+        $this->assertSame(500.0, $donation->fresh()->highlightedAmount());
     }
 }

@@ -5,7 +5,7 @@ namespace Iquesters\Commerce\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Str;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * A discount: on one product, on every product of a type, or on all of an
@@ -52,7 +52,7 @@ class ProductDiscount extends Model
     protected static function booted(): void
     {
         static::creating(function (self $discount) {
-            $discount->uid ??= (string) Str::ulid();
+            $discount->uid ??= Uid::make();
         });
         static::saving(function (self $discount) {
             // Codes are matched without regard to case or spaces.

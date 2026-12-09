@@ -6,8 +6,8 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Str;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Something an organisation sells: a membership, an event ticket, a bundle of
@@ -73,7 +73,7 @@ class Product extends Model
     protected static function booted(): void
     {
         static::creating(function (self $product) {
-            $product->uid ??= (string) Str::ulid();
+            $product->uid ??= Uid::make();
             $product->status ??= self::STATUS_ACTIVE;
         });
     }
@@ -259,16 +259,18 @@ class Product extends Model
         ));
     }
 
-    /** The suggested amount to highlight (marked "Suggested"), when it is one of them. */
+    /** The suggested amount to highlight (marked "Suggested"): the one chosen, else the middle one. */
     public function highlightedAmount(): ?float
     {
+        $suggested = $this->suggestedAmounts();
         $value = $this->getMetaValue(self::META_DONATION_HIGHLIGHT);
-        if ($value === null || $value === '' || ! is_numeric($value)) {
-            return null;
+        if (is_numeric($value) && in_array(round((float) $value, 2), $suggested, true)) {
+            return round((float) $value, 2);
         }
-        $value = round((float) $value, 2);
 
-        return in_array($value, $this->suggestedAmounts(), true) ? $value : null;
+        // None chosen (or no longer one of the amounts): the middle one is suggested, so the
+        // buttons always point people somewhere (₹500 · ₹1,000 · ₹2,000 → ₹1,000).
+        return $suggested ? $suggested[intdiv(count($suggested) - 1, 2)] : null;
     }
 
     /** The appeal shown with a donation (e.g. "Your gift funds scholarships…"), if set. */

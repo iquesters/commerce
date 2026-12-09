@@ -4,7 +4,7 @@ namespace Iquesters\Commerce\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Str;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * One line of an order. Prices are copied when the order is made (per unit:
@@ -33,7 +33,7 @@ class OrderLine extends Model
 
     protected static function booted(): void
     {
-        static::creating(fn (self $line) => $line->uid ??= (string) Str::ulid());
+        static::creating(fn (self $line) => $line->uid ??= Uid::make());
     }
 
     public function order(): BelongsTo

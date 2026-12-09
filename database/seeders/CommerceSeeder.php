@@ -9,6 +9,7 @@ use Iquesters\Commerce\Models\Product;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Models\Module;
 use Spatie\Permission\Models\Role;
+use Iquesters\Foundation\Support\Uid;
 
 class CommerceSeeder extends BaseSeeder
 {
@@ -282,7 +283,7 @@ class CommerceSeeder extends BaseSeeder
 
         $existing = DB::table('form_schemas')->where('slug', $slug)->first(['uid', 'created_at']);
         DB::table('form_schemas')->updateOrInsert(['slug' => $slug], [
-            'uid' => $existing->uid ?? (string) Str::ulid(),
+            'uid' => $existing->uid ?? Uid::make(),
             'name' => $name,
             'description' => "Product module form ({$slug}); commerce:seed rebuilds it",
             'schema' => json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
