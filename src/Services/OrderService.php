@@ -8,7 +8,10 @@ use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Commerce\Models\OrderStatusHistory;
 use Iquesters\Commerce\Models\Product;
+use Iquesters\Commerce\Models\ProductDiscount;
+use Iquesters\Commerce\Support\CodeDiscount;
 use Iquesters\Commerce\Support\OrderException;
+use Iquesters\Commerce\Support\PhasePrices;
 use Iquesters\Commerce\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Traits\Loggable;
@@ -18,7 +21,7 @@ use Iquesters\Organisation\Models\Organisation;
  * Makes orders and moves them between statuses. It checks what can be bought
  * (active, on sale, public unless an admin adds it, stock, buyer-chosen amount
  * limits), turns a bundle into one line per item (own price, discount, price in
- * the bundle), copies the prices onto the lines, gives the order its reference
+ * the bundle), takes a discount code off, copies the prices onto the lines, gives the order its reference
  * (e.g. TTV-MEET-0042) and holds the stock. Paying is the payment module's job;
  * it calls markUnderReview / markPaid / reject here.
  */
@@ -26,10 +29,12 @@ class OrderService
 {
     use Loggable;
 
+    public function __construct(private DiscountCodes $codes) {}
+
     /**
      * @param  array{name?: ?string, email?: ?string, phone?: ?string, user_id?: ?int}  $buyer
      * @param  array<int, array{product: Product|string|int, quantity?: int, amount?: float|string|null, meta?: array}>  $items
-     * @param  array{prefix?: ?string, source?: ?string, ref_type?: ?string, ref_id?: ?int, admin?: bool, by?: ?int, notes?: ?string}  $options
+     * @param  array{prefix?: ?string, source?: ?string, ref_type?: ?string, ref_id?: ?int, admin?: bool, by?: ?int, notes?: ?string, code?: ?string}  $options  code: a discount code
      *
      * @throws OrderException
      */
@@ -42,7 +47,9 @@ class OrderService
         $by = $options['by'] ?? null;
 
         $order = DB::transaction(function () use ($organisation, $buyer, $items, $options, $admin, $by) {
-            [$lines, $reservations] = $this->buildLines($organisation, $items, $admin);
+            $code = $this->hasCode($options) ? $this->codes->open((int) $organisation->id, $options['code'], $buyer['user_id'] ?? null, lock: true) : null;
+            [$lines, $reservations] = $this->buildLines($organisation, $items, $admin, $code, new PhasePrices(lock: true));
+            $this->assertUsed($code);
 
             $this->reserve($reservations);
 
@@ -58,6 +65,7 @@ class OrderService
                 'status' => Order::STATUS_AWAITING_PAYMENT,
                 'subtotal' => round($subtotal, 2),
                 'discount_total' => round($discount, 2),
+                'discount_code' => $code?->code(),
                 'total' => round($total, 2),
                 'currency' => $lines[0]['currency'] ?? 'INR',
                 'source' => $options['source'] ?? null,
@@ -68,16 +76,12 @@ class OrderService
                 'updated_by' => $by,
             ]);
 
-            foreach ($lines as $index => $line) {
-                unset($line['currency']);
-                // The first line keeps what the order holds, given back if it's cancelled.
-                if ($index === 0) {
-                    $line['meta'] = array_merge((array) $line['meta'], ['_reserved' => $reservations]);
-                }
-                $order->lines()->create($line);
+            $this->saveLines($order, $lines, $reservations);
+            if ($code) {
+                $this->codes->redeem($order, $code);
             }
 
-            $this->history($order, null, Order::STATUS_AWAITING_PAYMENT, null, $by);
+            $this->history($order, null, Order::STATUS_AWAITING_PAYMENT, $code?->message((string) $order->currency), $by);
 
             return $order;
         });
@@ -92,22 +96,57 @@ class OrderService
         return $order->fresh('lines');
     }
 
-    /** Proof of payment sent (the payment module). */
+    /**
+     * What the items cost now, with a code: nothing is kept or held. A code that
+     * can't be used doesn't stop it; "code" says why.
+     *
+     * @param  array{admin?: bool, code?: ?string, user_id?: ?int, order?: ?Order}  $options  order: the one being changed
+     * @return array{lines: array<int, array>, subtotal: float, discount: float, total: float, code: ?array{code: string, ok: bool, amount: float, message: string}}
+     *
+     * @throws OrderException when an item can't be bought
+     */
+    public function quote(Organisation $organisation, array $items, array $options = []): array
+    {
+        $code = null;
+        $refused = null;
+        if ($this->hasCode($options)) {
+            try {
+                $code = $this->codes->open((int) $organisation->id, $options['code'], $options['user_id'] ?? null, for: $options['order'] ?? null);
+            } catch (OrderException $e) {
+                $refused = $e->getMessage();
+            }
+        }
+        [$lines] = $this->buildLines($organisation, $items, (bool) ($options['admin'] ?? false), $code, new PhasePrices($options['order'] ?? null));
+        [$subtotal, $discount, $total] = $this->totals($lines);
+
+        return [
+            'lines' => $lines,
+            'subtotal' => round($subtotal, 2),
+            'discount' => round($discount, 2),
+            'total' => round($total, 2),
+            'code' => $this->hasCode($options) ? [
+                'code' => (string) ProductDiscount::normaliseCode($options['code']),
+                'ok' => (bool) $code?->isUsed(),
+                'amount' => $code?->amount() ?? 0.0,
+                'message' => $refused ?? $code->message($lines[0]['currency'] ?? 'INR'),
+            ] : null,
+        ];
+    }
+
     /**
      * The order's lines and the stock they hold, from the items (a bundle
-     * becomes its items, each at its price in the bundle).
+     * becomes its items, each at its price in the bundle), with a code taken off.
      *
      * @return array{0: array<int, array>, 1: array<int, int>} [lines, product id => quantity to hold]
      */
-    private function buildLines(Organisation $organisation, array $items, bool $admin): array
+    private function buildLines(Organisation $organisation, array $items, bool $admin, ?CodeDiscount $code, PhasePrices $prices): array
     {
         $lines = [];
         $reservations = [];
         $sort = 0;
 
-        foreach (array_values($items) as $i => $item) {
+        foreach ($this->singly($organisation, array_values($items)) as [$i, $item, $quantity]) {
             $product = $this->product($organisation, $item['product'] ?? null, "items.{$i}");
-            $quantity = max(1, (int) ($item['quantity'] ?? 1));
             $meta = (array) ($item['meta'] ?? []);
             $this->assertBuyable($product, $admin, "items.{$i}");
 
@@ -117,6 +156,7 @@ class OrderService
                     throw OrderException::for("items.{$i}", "{$product->name} has no items.");
                 }
                 $reservations[$product->id] = ($reservations[$product->id] ?? 0) + $quantity;
+                $drafts = [];
                 foreach ($bundleItems as $bundleItem) {
                     $inner = $bundleItem->product;
                     if (! $inner) {
@@ -124,25 +164,113 @@ class OrderService
                     }
                     $count = $quantity * max(1, (int) $bundleItem->quantity);
                     $reservations[$inner->id] = ($reservations[$inner->id] ?? 0) + $count;
-                    $own = (float) $inner->price;
-                    $paid = (float) $bundleItem->price_in_bundle;
-                    $lines[] = $this->line($inner, $count, $own, max(0, $own - $paid), $paid, $meta + ['bundle' => $product->name], $sort++, $product->id);
+                    array_push($drafts, ...$this->atTodaysPrice($prices, $inner, $count, (float) $inner->price, (float) $bundleItem->price_in_bundle));
                 }
-
-                continue;
-            }
-
-            if ($product->custom_amount) {
-                $amount = $this->customAmount($product, $item['amount'] ?? null, "items.{$i}");
-                $lines[] = $this->line($product, $quantity, $amount, 0, $amount, $meta, $sort++);
+                $meta += ['bundle' => $product->name];
             } else {
-                $price = (float) $product->price;
-                $lines[] = $this->line($product, $quantity, $price, 0, $price, $meta, $sort++);
+                $price = $product->custom_amount ? $this->customAmount($product, $item['amount'] ?? null, "items.{$i}") : (float) $product->price;
+                $drafts = $this->atTodaysPrice($prices, $product, $quantity, $price, $price);
+                $reservations[$product->id] = ($reservations[$product->id] ?? 0) + $quantity;
             }
-            $reservations[$product->id] = ($reservations[$product->id] ?? 0) + $quantity;
+
+            foreach ($code ? $code->apply($product, $quantity, $drafts) : $drafts as $draft) {
+                $off = (float) ($draft['code_off'] ?? 0);
+                $paid = $draft['price'] - $off;
+                $lines[] = $this->line(
+                    $draft['product'], $draft['quantity'], $draft['unit_price'], max(0, $draft['unit_price'] - $paid), $paid,
+                    $meta + ($draft['phase'] ? ['price_phase' => $draft['phase']] : []) + ($off > 0 ? ['code' => $code->code()] : []), $sort++, $product->isBundle() ? (int) $product->id : null,
+                ) + ['code_off' => $off];
+            }
         }
 
         return [$lines, $reservations];
+    }
+
+    /**
+     * The items as [index, item, quantity], a bundle with an early-bird product
+     * inside one at a time: each of them may be at another price.
+     *
+     * @return array<int, array{0: int, 1: array, 2: int}>
+     */
+    private function singly(Organisation $organisation, array $items): array
+    {
+        $out = [];
+        foreach ($items as $i => $item) {
+            $quantity = max(1, (int) ($item['quantity'] ?? 1));
+            $product = $quantity > 1 ? $this->product($organisation, $item['product'] ?? null, "items.{$i}") : null;
+            $apart = $product?->isBundle() && $product->bundleItems->contains(fn ($b) => ($b->product?->pricePhases() ?? []) !== []);
+            array_push($out, ...($apart ? array_fill(0, $quantity, [$i, $item, 1]) : [[$i, $item, $quantity]]));
+        }
+
+        return $out;
+    }
+
+    /**
+     * So many of a product as draft lines at what they cost now: split where its
+     * early-bird price runs out.
+     *
+     * @return array<int, array{product: Product, quantity: int, unit_price: float, price: float, phase: ?string}>
+     */
+    private function atTodaysPrice(PhasePrices $prices, Product $product, int $quantity, float $unitPrice, float $price): array
+    {
+        return array_map(fn (array $part) => [
+            'product' => $product,
+            'quantity' => $part['quantity'],
+            // A phase dearer than the product's own price: that is the price, not a discount.
+            'unit_price' => max($unitPrice, $unitPrice - $part['off']),
+            'price' => max(0, $price - $part['off']),
+            'phase' => $part['label'],
+        ], $prices->take($product, $quantity));
+    }
+
+    /** The lines as built, saved; the first one keeps what the order holds, given back if it's cancelled. */
+    private function saveLines(Order $order, array $lines, array $reservations): void
+    {
+        foreach ($lines as $index => $line) {
+            unset($line['currency'], $line['code_off']);
+            if ($index === 0) {
+                $line['meta'] = array_merge((array) $line['meta'], ['_reserved' => $reservations]);
+            }
+            $order->lines()->create($line);
+        }
+    }
+
+    private function hasCode(array $options): bool
+    {
+        return ProductDiscount::normaliseCode($options['code'] ?? null) !== null;
+    }
+
+    /** @throws OrderException when a code was given and came off nothing */
+    private function assertUsed(?CodeDiscount $code): void
+    {
+        if ($code && ! $code->isUsed()) {
+            throw OrderException::for('code', $code->message());
+        }
+    }
+
+    /**
+     * The code of an order being changed: the one given now ('' takes it off), else the
+     * one it had if it still works (no reason to refuse the change when it doesn't).
+     *
+     * @throws OrderException when the one given now doesn't work
+     */
+    private function codeForChange(Order $order, array $options): ?CodeDiscount
+    {
+        $given = array_key_exists('code', $options);
+        $code = $given ? $options['code'] : $order->discount_code;
+        if (! $this->hasCode(['code' => $code])) {
+            return null;
+        }
+        try {
+            return $this->codes->open((int) $order->organisation_id, $code, $order->user_id ? (int) $order->user_id : null, lock: true);
+        } catch (OrderException $e) {
+            if ($given) {
+                throw $e;
+            }
+            static::logInfo('Discount code no longer valid for a changed order', ['order' => $order->reference, 'code' => $code]);
+
+            return null;
+        }
     }
 
     /** @return array{0: float, 1: float, 2: float} [subtotal, discount, total] */
@@ -161,6 +289,8 @@ class OrderService
      * once (sold out: nothing changes). Only while it is changeable (waiting for
      * payment, the payer not yet gone on to pay). Same order: its number and
      * pay link stay. Nothing left to pay: paid straight away.
+     *
+     * @param  array{admin?: bool, by?: ?int, note?: ?string, code?: ?string}  $options  code: without it the order keeps its own
      *
      * @throws OrderException
      */
@@ -183,28 +313,33 @@ class OrderService
 
             // What it held goes back first, so its own places count as free for the new lines.
             $this->release($order);
-            [$lines, $reservations] = $this->buildLines($organisation, $items, $admin);
+            $this->codes->release($order);
+            $code = $this->codeForChange($order, $options);
+            // Its own early-bird ones count as free for it.
+            [$lines, $reservations] = $this->buildLines($organisation, $items, $admin, $code, new PhasePrices($order, lock: true));
+            if (array_key_exists('code', $options)) {
+                $this->assertUsed($code);
+            }
+            $code = $code?->isUsed() ? $code : null;
             $this->reserve($reservations);
             [$subtotal, $discount, $total] = $this->totals($lines);
 
             $before = (float) $order->total;
             $order->lines()->delete();
-            foreach ($lines as $index => $line) {
-                unset($line['currency']);
-                if ($index === 0) {
-                    $line['meta'] = array_merge((array) $line['meta'], ['_reserved' => $reservations]);
-                }
-                $order->lines()->create($line);
+            $this->saveLines($order, $lines, $reservations);
+            if ($code) {
+                $this->codes->redeem($order, $code);
             }
             $order->update([
                 'subtotal' => round($subtotal, 2),
                 'discount_total' => round($discount, 2),
+                'discount_code' => $code?->code(),
                 'total' => round($total, 2),
                 'currency' => $lines[0]['currency'] ?? $order->currency,
                 'updated_by' => $by,
             ]);
             $money = fn ($v) => number_format((float) $v, 2);
-            $note = trim('Changed: '.$money($before).' → '.$money($total).'. '.(string) ($options['note'] ?? ''));
+            $note = trim('Changed: '.$money($before).' → '.$money($total).'. '.(string) ($options['note'] ?? '').($code ? ' '.$code->message((string) $order->currency) : ''));
             $this->history($order, $order->status, $order->status, $note, $by);
 
             return $order;
@@ -252,8 +387,7 @@ class OrderService
     /** Give back the stock the order holds (kept on its first line). */
     private function release(Order $order): void
     {
-        $reserved = (array) ($order->lines()->orderBy('id')->first()?->meta['_reserved'] ?? []);
-        foreach ($reserved as $productId => $quantity) {
+        foreach ($order->reserved() as $productId => $quantity) {
             $product = Product::query()->whereKey($productId)->lockForUpdate()->first();
             if ($product && $product->track_stock) {
                 $product->forceFill(['stock_reserved' => max(0, (int) $product->stock_reserved - (int) $quantity)])->save();
@@ -261,6 +395,7 @@ class OrderService
         }
     }
 
+    /** Proof of payment sent (the payment module). */
     public function markUnderReview(Order $order, ?string $note = null, ?int $by = null): Order
     {
         return $this->move($order, Order::STATUS_UNDER_REVIEW, $note, $by);
@@ -298,7 +433,7 @@ class OrderService
         return $this->move($order, Order::STATUS_REJECTED, $reason, $by);
     }
 
-    /** Cancelled: the stock it held is given back. */
+    /** Cancelled: the stock it held and the uses of its code are given back. */
     public function cancel(Order $order, ?string $reason = null, ?int $by = null): Order
     {
         $order = DB::transaction(function () use ($order, $reason, $by) {
@@ -306,6 +441,7 @@ class OrderService
             $this->assertMove($order, Order::STATUS_CANCELLED);
             $from = $order->status;
             $this->release($order);
+            $this->codes->release($order);
             $order->update(['status' => Order::STATUS_CANCELLED, 'updated_by' => $by]);
             $this->history($order, $from, Order::STATUS_CANCELLED, $reason, $by);
 

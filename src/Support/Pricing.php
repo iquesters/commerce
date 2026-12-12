@@ -26,7 +26,7 @@ class Pricing
 {
     public function quote(Product $product, ?Authenticatable $buyer = null, ?string $code = null): PriceQuote
     {
-        $price = (float) $product->price;
+        $price = $product->priceNow();
         $userId = $buyer?->getAuthIdentifier();
 
         $automatic = $this->applicable($product)
@@ -86,7 +86,7 @@ class Pricing
         });
     }
 
-    /** Active, in its dates, and for this product (itself, its type, or all of its organisation's). */
+    /** Active, in its dates, and for this product (itself, its type, what its record sells, or all of its organisation's). */
     private function applicable(Product $product): Builder
     {
         $now = now();
@@ -97,6 +97,8 @@ class Pricing
             ->where(fn (Builder $q) => $q->where('product_id', $product->id)
                 ->orWhere(fn (Builder $q) => $q->whereNull('product_id')
                     ->where(fn (Builder $q) => $q->whereNull('product_type')->orWhere('product_type', $product->type))))
+            ->where(fn (Builder $q) => $q->whereNull('ref_type')
+                ->orWhere(fn (Builder $q) => $q->where('ref_type', $product->ref_type)->where('ref_id', $product->ref_id)))
             ->where(fn (Builder $q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $now))
             ->where(fn (Builder $q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $now));
     }

@@ -8,7 +8,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Iquesters\Foundation\Support\Uid;
 
 /**
- * A discount: on one product, on every product of a type, or on all of an
+ * A discount: on one product, on every product of a type, on everything one
+ * record sells (ref_type / ref_id, e.g. an event's tickets), or on all of an
  * organisation's products. Applied automatically, or with a coupon code.
  *
  * @property string $kind percent | fixed
@@ -28,6 +29,8 @@ class ProductDiscount extends Model
         'organisation_id',
         'product_id',
         'product_type',
+        'ref_type',
+        'ref_id',
         'name',
         'kind',
         'value',
@@ -80,6 +83,34 @@ class ProductDiscount extends Model
     public function isCode(): bool
     {
         return $this->code !== null;
+    }
+
+    /** Active, and now is between its dates. */
+    public function isRunning(): bool
+    {
+        return $this->status === 'active' && (! $this->valid_from || $this->valid_from->lte(now())) && ! $this->hasEnded();
+    }
+
+    public function hasEnded(): bool
+    {
+        return $this->valid_until !== null && $this->valid_until->lt(now());
+    }
+
+    /** Everything off: a free pass. */
+    public function isFree(): bool
+    {
+        return $this->kind === self::KIND_PERCENT && (float) $this->value >= 100;
+    }
+
+    /** Is it for this product? Never for an amount the buyer chooses, nor a donation. */
+    public function fits(Product $product): bool
+    {
+        return ! $product->custom_amount
+            && $product->type !== 'donation'
+            && ($this->organisation_id === null || (int) $this->organisation_id === (int) $product->organisation_id)
+            && ($this->product_id === null || (int) $this->product_id === (int) $product->id)
+            && ($this->product_id !== null || $this->product_type === null || $this->product_type === $product->type)
+            && ($this->ref_type === null || ($this->ref_type === $product->ref_type && (int) $this->ref_id === (int) $product->ref_id));
     }
 
     /** The amount taken off a price (never more than the price). */

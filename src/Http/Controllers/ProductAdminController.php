@@ -13,6 +13,7 @@ use Illuminate\Validation\ValidationException;
 use Iquesters\Commerce\Enums\Module;
 use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Models\ProductDiscount;
+use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Commerce\Support\ProductAccess;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Http\ApiResponse;
@@ -196,6 +197,7 @@ class ProductAdminController extends Controller
             'bundle_items.*.product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('organisation_id', $organisationId)->whereNot('type', 'bundle')],
             'bundle_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:100'],
             'bundle_items.*.price_in_bundle' => ['required', 'numeric', 'min:0'],
+            ...EarlyBird::rules(),
         ], [
             'organisation_id.in' => "You don't manage that organisation.",
             'stock_quantity.min' => 'Orders already hold :min; the stock can\'t be lower.',
@@ -237,6 +239,15 @@ class ProductAdminController extends Controller
             $data['min_amount'] = $data['max_amount'] = null;
         }
         $this->checkSuggestedAmounts($data);
+        // Early bird (a form from before it doesn't say: kept as it is).
+        if ($request->has('early_bird')) {
+            if (! $data['custom_amount'] && $problems = EarlyBird::problems($data, (float) ($data['price'] ?? 0))) {
+                throw ValidationException::withMessages($problems);
+            }
+            $phase = $data['custom_amount'] || $data['type'] === 'bundle' ? null : EarlyBird::fromInput($data);
+            $data['price_phases'] = $phase ? [$phase->toArray()] : null;
+        }
+        $data = array_diff_key($data, EarlyBird::rules());
 
         $items = null;
         if ($data['type'] === 'bundle') {
@@ -395,7 +406,7 @@ class ProductAdminController extends Controller
             'description' => $product->description,
             'price' => $product->price,
             'currency' => $product->currency,
-            'price_label' => $product->custom_amount ? 'Any amount' : $product->currency.' '.number_format((float) $product->price, 2),
+            'price_label' => $product->custom_amount ? 'Any amount' : $product->currency.' '.number_format($product->priceNow(), 2).($product->phaseNow() ? ' ('.$product->phaseText().')' : ''),
             'sku' => $product->sku,
             'status' => $product->status,
             'kind' => $product->kind,
@@ -420,6 +431,7 @@ class ProductAdminController extends Controller
             'donation_message' => $product->getMetaValue(Product::META_DONATION_MESSAGE),
             'min_amount' => $product->min_amount,
             'max_amount' => $product->max_amount,
+            ...EarlyBird::toInput($product->pricePhases()[0] ?? null),
             'bundle_items' => $product->type === 'bundle'
                 ? $product->bundleItems()->with('product:id,name,price')->get()->map(fn ($item) => [
                     'product_id' => (int) $item->product_id,

@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Iquesters\Commerce\Models\Product;
+use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Models\Module;
 use Spatie\Permission\Models\Role;
@@ -177,6 +178,7 @@ class CommerceSeeder extends BaseSeeder
                 ['id' => 'pricing', 'type' => 'section', 'label' => 'Price', 'description' => 'Discounts and coupon codes are set under Discounts & coupons.'],
                 ['id' => 'custom_amount', 'label' => 'The buyer chooses the amount (e.g. a donation)', 'type' => 'checkbox'],
                 ['id' => 'price', 'showWhen' => ['field' => 'custom_amount', 'equals' => false], 'label' => 'Price', 'type' => 'number', 'required' => true, 'min' => 0, 'step' => '0.01', 'helperText' => 'For a bundle: the price of everything in it together.'],
+                ...EarlyBird::fields(),
                 ['id' => 'min_amount', 'showWhen' => ['field' => 'custom_amount', 'equals' => true], 'label' => 'Minimum amount', 'type' => 'number', 'min' => 0, 'step' => '0.01', 'placeholder' => 'No minimum'],
                 ['id' => 'offer_with_every_order', 'showWhen' => ['field' => 'type', 'equals' => 'donation'], 'label' => 'Offer with every paid order', 'type' => 'checkbox', 'helperText' => 'People paying for anything of this organisation (event tickets, a membership) see an optional donation before paying.'],
                 ['id' => 'max_amount', 'showWhen' => ['field' => 'custom_amount', 'equals' => true], 'label' => 'Maximum amount', 'type' => 'number', 'min' => 0, 'step' => '0.01', 'placeholder' => 'No maximum'],

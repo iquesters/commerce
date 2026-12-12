@@ -5,6 +5,7 @@ namespace Iquesters\Commerce\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Iquesters\Organisation\Models\Organisation;
 use Iquesters\Foundation\Support\Uid;
 
@@ -50,7 +51,7 @@ class Order extends Model
 
     protected $fillable = [
         'uid', 'organisation_id', 'reference', 'user_id', 'buyer_name', 'buyer_email', 'buyer_phone',
-        'status', 'subtotal', 'discount_total', 'total', 'currency', 'source', 'ref_type', 'ref_id',
+        'status', 'subtotal', 'discount_total', 'discount_code', 'total', 'currency', 'source', 'ref_type', 'ref_id',
         'notes', 'paid_at', 'payment_started_at', 'created_by', 'updated_by',
     ];
 
@@ -98,6 +99,24 @@ class Order extends Model
     public function lines(): HasMany
     {
         return $this->hasMany(OrderLine::class)->orderBy('sort')->orderBy('id');
+    }
+
+    /** @return array<int, int> product id => how many it holds (kept on its first line; given back if it's cancelled) */
+    public function reserved(): array
+    {
+        return (array) ($this->lines()->reorder('id')->first()?->meta['_reserved'] ?? []);
+    }
+
+    /** The uses of its discount code (one per item it came off). */
+    public function redemptions(): MorphMany
+    {
+        return $this->morphMany(ProductDiscountRedemption::class, 'subject');
+    }
+
+    /** Nothing to pay because of a code: a free pass. */
+    public function isComplimentary(): bool
+    {
+        return $this->discount_code !== null && (float) $this->total <= 0;
     }
 
     public function histories(): HasMany
