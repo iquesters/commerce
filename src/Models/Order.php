@@ -178,7 +178,8 @@ class Order extends Model
     {
         return match (true) {
             $this->isPaid() => 'This order is already paid.',
-            $this->timeUp(), $this->ranOutOfTime() => 'The time to pay ran out, so this order is cancelled. Please contact the organisers.',
+            $this->timeUp(), $this->ranOutOfTime() => "Time's up! This was held for you, but the payment didn't come through in time, so it's been released. "
+                ."Try again while there's room, or if you already paid, send the organisers your reference {$this->reference}.",
             default => 'This order is '.strtolower($this->statusLabel()).'.',
         };
     }
