@@ -3,6 +3,7 @@
 namespace Iquesters\Commerce\Services;
 
 use Illuminate\Support\Facades\DB;
+use Iquesters\Commerce\Enums\Module;
 use Iquesters\Commerce\Events\OrderPaid;
 use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Commerce\Models\Order;
@@ -12,7 +13,6 @@ use Iquesters\Commerce\Models\ProductDiscount;
 use Iquesters\Commerce\Support\CodeDiscount;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Support\PhasePrices;
-use Iquesters\Commerce\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
@@ -352,6 +352,14 @@ class OrderService
         }
 
         return $order->fresh('lines');
+    }
+
+    /** The time to pay (null: none), set by the module that sells: after it the order can't be paid. */
+    public function payBy(Order $order, ?\DateTimeInterface $until): Order
+    {
+        $order->forceFill(['pay_by' => $until])->save();
+
+        return $order;
     }
 
     /** The payer goes on to pay ("Continue to payment"): from now on the order can't change. */

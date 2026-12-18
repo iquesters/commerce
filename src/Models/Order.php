@@ -6,8 +6,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
-use Iquesters\Organisation\Models\Organisation;
+use Illuminate\Support\Collection;
 use Iquesters\Foundation\Support\Uid;
+use Iquesters\Organisation\Models\Organisation;
 
 /**
  * An order: what someone buys from an organisation (lines), its total and
@@ -52,7 +53,7 @@ class Order extends Model
     protected $fillable = [
         'uid', 'organisation_id', 'reference', 'user_id', 'buyer_name', 'buyer_email', 'buyer_phone',
         'status', 'subtotal', 'discount_total', 'discount_code', 'total', 'currency', 'source', 'ref_type', 'ref_id',
-        'notes', 'paid_at', 'payment_started_at', 'created_by', 'updated_by',
+        'notes', 'paid_at', 'payment_started_at', 'pay_by', 'created_by', 'updated_by',
     ];
 
     protected $casts = [
@@ -61,6 +62,7 @@ class Order extends Model
         'total' => 'decimal:2',
         'paid_at' => 'datetime',
         'payment_started_at' => 'datetime',
+        'pay_by' => 'datetime',
     ];
 
     protected static function booted(): void
@@ -75,9 +77,9 @@ class Order extends Model
      * The lines for showing to people: the same item at the same price once,
      * with its count ("2 × Membership 2027"). The order keeps a line per person.
      *
-     * @return \Illuminate\Support\Collection<int, array{description: string, quantity: int, total: float, full: float}>
+     * @return Collection<int, array{description: string, quantity: int, total: float, full: float}>
      */
-    public function groupedLines(): \Illuminate\Support\Collection
+    public function groupedLines(): Collection
     {
         return $this->lines
             ->groupBy(fn ($l) => implode('|', [$l->product_id, $l->description, (float) $l->unit_price, round((float) $l->line_total / max(1, (int) $l->quantity), 2)]))
@@ -154,6 +156,23 @@ class Order extends Model
     /** Waiting for (more) payment: the buyer can still pay or send proof. */
     public function isPayable(): bool
     {
-        return in_array($this->status, [self::STATUS_AWAITING_PAYMENT, self::STATUS_REJECTED], true);
+        return in_array($this->status, [self::STATUS_AWAITING_PAYMENT, self::STATUS_REJECTED], true) && ! $this->timeUp();
+    }
+
+    /** Its time to pay (pay_by, set by the module that sells) ran out while it waits for payment. */
+    public function timeUp(): bool
+    {
+        return $this->pay_by !== null && $this->pay_by->isPast()
+            && in_array($this->status, [self::STATUS_AWAITING_PAYMENT, self::STATUS_REJECTED], true);
+    }
+
+    /** Why it can't be paid now (isPayable() is false), for the payer. */
+    public function notPayableReason(): string
+    {
+        return match (true) {
+            $this->isPaid() => 'This order is already paid.',
+            $this->timeUp() => 'The time to pay ran out, so this order is cancelled. Please contact the organisers.',
+            default => 'This order is '.strtolower($this->statusLabel()).'.',
+        };
     }
 }
