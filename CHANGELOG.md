@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (18 Dec)
+- **`Order::ranOutOfTime()`** (18 Dec, UI test): an order cancelled at or after its `pay_by`; `notPayableReason()` then says *The time to pay ran out, so this order is cancelled. Please contact the organisers.* (before, only *This order is cancelled.*).
+
 ### Added
 - **An order's time to pay** (`orders.pay_by`, `OrderService::payBy()`), set by the module that sells (e.g. the event's time to book): after it the order isn't payable (`isPayable()` false, `timeUp()`), and `notPayableReason()` says why, for the payer. Null: no time limit, as before. Run `php artisan migrate`.
 - **Price phases (early bird)**: a product can be cheaper for a while: until a date and time, for the first so many sold at that price, or both, whichever ends first; then its regular price comes back by itself. `products.price_phases` (migration `2026_12_11_000002`, adds only), `Support\PricePhase`, `Support\PhasePrices`, `Support\EarlyBird` (the form fields, rules and checks other modules reuse, e.g. event tickets). `Product::priceNow()`, `phaseNow()`, `phaseText()` ("Early bird until 20 Dec, then ₹600"), `soldAt()`. Orders price each line at today's price and keep it (`order_lines.meta.price_phase`); "the first 50" counts only units sold at the early price, and an order being changed keeps its own. The product form has the early-bird fields.

@@ -166,12 +166,19 @@ class Order extends Model
             && in_array($this->status, [self::STATUS_AWAITING_PAYMENT, self::STATUS_REJECTED], true);
     }
 
+    /** Cancelled because its time to pay ran out (cancelled at or after pay_by). */
+    public function ranOutOfTime(): bool
+    {
+        return $this->status === self::STATUS_CANCELLED && $this->pay_by !== null
+            && $this->updated_at !== null && $this->updated_at->gte($this->pay_by);
+    }
+
     /** Why it can't be paid now (isPayable() is false), for the payer. */
     public function notPayableReason(): string
     {
         return match (true) {
             $this->isPaid() => 'This order is already paid.',
-            $this->timeUp() => 'The time to pay ran out, so this order is cancelled. Please contact the organisers.',
+            $this->timeUp(), $this->ranOutOfTime() => 'The time to pay ran out, so this order is cancelled. Please contact the organisers.',
             default => 'This order is '.strtolower($this->statusLabel()).'.',
         };
     }
