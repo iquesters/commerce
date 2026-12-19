@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (19 Dec)
+- **Old links (ULIDs) are converted only while this module's uid migration has run**: not before `migrate`, and not after a rollback, when a redirect to the new uid found nothing (foundation `Uid::acceptLegacyFor()` with the migration's name).
+
 ### Fixed (18 Dec)
 - **Friendlier reason when the time to pay ran out:** *Time's up! This was held for you, but the payment didn't come through in time, so it's been released. Try again while there's room, or if you already paid, send the organisers your reference ORD-0001.*
 - **`Order::ranOutOfTime()`** (18 Dec, UI test): an order cancelled at or after its `pay_by`; `notPayableReason()` then says *The time to pay ran out, so this order is cancelled. Please contact the organisers.* (before, only *This order is cancelled.*).
