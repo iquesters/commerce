@@ -6,8 +6,10 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Str;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Commerce\Support\PhasePrices;
+use Iquesters\Commerce\Support\PricePhase;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Something an organisation sells: a membership, an event ticket, a bundle of
@@ -48,7 +50,7 @@ class Product extends Model
     protected $table = 'products';
 
     protected $fillable = [
-        'uid', 'name', 'type', 'kind', 'visibility', 'description', 'price', 'currency',
+        'uid', 'name', 'type', 'kind', 'visibility', 'description', 'price', 'price_phases', 'currency',
         'validity', 'valid_from', 'valid_until', 'valid_for', 'valid_unit',
         'sale_from', 'sale_until', 'track_stock', 'stock_quantity', 'stock_reserved',
         'custom_amount', 'min_amount', 'max_amount', 'ref_type', 'ref_id',
@@ -57,6 +59,7 @@ class Product extends Model
 
     protected $casts = [
         'price' => 'decimal:2',
+        'price_phases' => 'array',
         'min_amount' => 'decimal:2',
         'max_amount' => 'decimal:2',
         'valid_from' => 'date',
@@ -73,7 +76,7 @@ class Product extends Model
     protected static function booted(): void
     {
         static::creating(function (self $product) {
-            $product->uid ??= (string) Str::ulid();
+            $product->uid ??= Uid::make();
             $product->status ??= self::STATUS_ACTIVE;
         });
     }
@@ -122,6 +125,63 @@ class Product extends Model
         return $this->isActive()
             && (! $this->sale_from || $this->sale_from->lte($at))
             && (! $this->sale_until || $this->sale_until->gte($at));
+    }
+
+    /**
+     * The prices it has before its own (e.g. early bird), in order. A product
+     * whose buyer chooses the amount has none; a bundle's are its items'.
+     *
+     * @return array<int, PricePhase>
+     */
+    public function pricePhases(): array
+    {
+        return $this->custom_amount || $this->isBundle()
+            ? []
+            : array_values(array_filter(array_map(PricePhase::fromArray(...), (array) $this->price_phases)));
+    }
+
+    /** What one costs now: its early-bird price while that lasts (a bundle: less what its items are down by). */
+    public function priceNow(): float
+    {
+        $prices = new PhasePrices;
+        $off = $this->isBundle()
+            ? $this->bundleItems->filter(fn ($item) => $item->product)->sum(fn ($item) => collect($prices->take($item->product, max(1, (int) $item->quantity)))
+                ->sum(fn ($part) => $part['quantity'] * min((float) $item->price_in_bundle, $part['off'])))
+            : $prices->take($this, 1)[0]['off'];
+
+        return round((float) $this->price - $off, 2);
+    }
+
+    /** The phase it is in now (e.g. early bird), if any. */
+    public function phaseNow(): ?PricePhase
+    {
+        return collect($this->pricePhases())->first(fn (PricePhase $phase) => $phase->left($phase->first === null ? 0 : $this->soldAt($phase)) !== 0);
+    }
+
+    /** How many were sold at a phase's price (orders not cancelled; an order being changed doesn't count). */
+    public function soldAt(PricePhase $phase, ?Order $except = null): int
+    {
+        return (int) OrderLine::query()
+            ->where('product_id', $this->id)
+            ->where('meta->price_phase', $phase->label)
+            ->whereHas('order', fn ($q) => $q->where('status', '!=', Order::STATUS_CANCELLED)->when($except, fn ($q) => $q->whereKeyNot($except->id)))
+            ->sum('quantity');
+    }
+
+    /** For people, while a price lasts: "Early bird until 20 Dec 2026, 11:59 PM, then ₹600"; null at its own price. */
+    public function phaseText(): ?string
+    {
+        $phase = $this->phaseNow();
+
+        return $phase ? "{$phase->label} {$phase->endsText()}, then ".$this->formatAmount($this->priceAfter($phase)) : null;
+    }
+
+    private function priceAfter(PricePhase $phase): float
+    {
+        $phases = array_map(fn (PricePhase $p) => $p->toArray(), $this->pricePhases());
+        $next = array_search($phase->toArray(), $phases, true) + 1;
+
+        return (float) ($phases[$next]['price'] ?? $this->price);
     }
 
     /** How many can still be sold (null: no limit). */
@@ -259,16 +319,18 @@ class Product extends Model
         ));
     }
 
-    /** The suggested amount to highlight (marked "Suggested"), when it is one of them. */
+    /** The suggested amount to highlight (marked "Suggested"): the one chosen, else the middle one. */
     public function highlightedAmount(): ?float
     {
+        $suggested = $this->suggestedAmounts();
         $value = $this->getMetaValue(self::META_DONATION_HIGHLIGHT);
-        if ($value === null || $value === '' || ! is_numeric($value)) {
-            return null;
+        if (is_numeric($value) && in_array(round((float) $value, 2), $suggested, true)) {
+            return round((float) $value, 2);
         }
-        $value = round((float) $value, 2);
 
-        return in_array($value, $this->suggestedAmounts(), true) ? $value : null;
+        // None chosen (or no longer one of the amounts): the middle one is suggested, so the
+        // buttons always point people somewhere (₹500 · ₹1,000 · ₹2,000 → ₹1,000).
+        return $suggested ? $suggested[intdiv(count($suggested) - 1, 2)] : null;
     }
 
     /** The appeal shown with a donation (e.g. "Your gift funds scholarships…"), if set. */

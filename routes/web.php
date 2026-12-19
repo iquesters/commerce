@@ -4,8 +4,9 @@ use Illuminate\Support\Facades\Route;
 use Iquesters\Commerce\Http\Controllers\OrderAdminController;
 use Iquesters\Commerce\Http\Controllers\ProductAdminController;
 use Iquesters\Commerce\Http\Controllers\ProductQuoteController;
+use Iquesters\Foundation\Support\Uid;
 
-$ulid = '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}';
+$ulid = Uid::PATTERN;
 
 Route::middleware(['web', 'auth'])->prefix('products')->group(function () use ($ulid) {
     // Super-admins and organisation admins; the controller limits them to their organisations.
