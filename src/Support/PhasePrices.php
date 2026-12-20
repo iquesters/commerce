@@ -56,7 +56,7 @@ final class PhasePrices
             if ($this->lock) {
                 Product::query()->whereKey($product->id)->lockForUpdate()->value('id');
             }
-            $this->sold[$product->id][$index] = $product->soldAt($phase, $this->changing);
+            $this->sold[$product->id][$index] = $product->soldAt($phase, $this->changing, $this->lock);
         }
 
         return $this->sold[$product->id][$index];

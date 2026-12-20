@@ -125,6 +125,8 @@ class DiscountCodeTest extends TestCase
         $this->assertSame('600.00', $this->order($this->people(2), 'ONCE', $rahul)->total);
         $this->refused(fn () => $this->order($this->people(1), 'ONCE', $rahul), 'This code has already been used up.');
         $this->assertSame('0.00', $this->order($this->people(1), 'ONCE', $this->makeUser()->id)->total);
+        // A buyer with no account can't be told apart from the next: no per-person code.
+        $this->refused(fn () => $this->order($this->people(1), 'ONCE'), 'Sign in to use this code: it can only be used a set number of times per person.');
 
         // Several of one item in one line: the line is split.
         $this->code(['code' => 'TWO', 'max_uses' => 2]);

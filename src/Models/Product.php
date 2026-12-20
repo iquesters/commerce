@@ -159,13 +159,19 @@ class Product extends Model
     }
 
     /** How many were sold at a phase's price (orders not cancelled; an order being changed doesn't count). */
-    public function soldAt(PricePhase $phase, ?Order $except = null): int
+    public function soldAt(PricePhase $phase, ?Order $except = null, bool $lock = false): int
     {
+        // A join, not a sub-query: with $lock (inside the order's transaction, the product row
+        // locked) both tables are read as committed now, not as this transaction first saw them,
+        // so two buyers can't both take the last price (MySQL locks no rows read in a sub-query).
         return (int) OrderLine::query()
-            ->where('product_id', $this->id)
-            ->where('meta->price_phase', $phase->label)
-            ->whereHas('order', fn ($q) => $q->where('status', '!=', Order::STATUS_CANCELLED)->when($except, fn ($q) => $q->whereKeyNot($except->id)))
-            ->sum('quantity');
+            ->join('orders', 'orders.id', '=', 'order_lines.order_id')
+            ->where('order_lines.product_id', $this->id)
+            ->where('order_lines.meta->price_phase', $phase->label)
+            ->where('orders.status', '!=', Order::STATUS_CANCELLED)
+            ->when($except, fn ($q) => $q->where('orders.id', '!=', $except->id))
+            ->when($lock, fn ($q) => $q->sharedLock())
+            ->sum('order_lines.quantity');
     }
 
     /** For people, while a price lasts: "Early bird until 20 Dec 2026, 11:59 PM, then ₹600"; null at its own price. */

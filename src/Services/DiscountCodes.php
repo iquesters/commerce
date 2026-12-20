@@ -40,8 +40,12 @@ class DiscountCodes
         if (! $discount || ! $discount->isRunning()) {
             throw OrderException::for('code', $discount?->hasEnded() ? 'This code has ended.' : 'This code is not valid.');
         }
+        // Limited per person: only a signed-in buyer can be told apart from the next one.
+        if ($discount->max_uses_per_user !== null && $userId === null) {
+            throw OrderException::for('code', 'Sign in to use this code: it can only be used a set number of times per person.');
+        }
 
-        return new CodeDiscount($discount, $this->usesLeft($discount, $userId, $for));
+        return new CodeDiscount($discount, $this->usesLeft($discount, $userId, $for, $lock));
     }
 
     /** Is there a code for any of these products (so a form asks for one)? */
@@ -84,9 +88,12 @@ class DiscountCodes
         }
     }
 
-    private function usesLeft(ProductDiscount $discount, ?int $userId, ?Order $for): ?int
+    /** $lock: the code's row is locked; the uses are counted as committed now (a locking read). */
+    private function usesLeft(ProductDiscount $discount, ?int $userId, ?Order $for, bool $lock = false): ?int
     {
-        $uses = fn () => $discount->redemptions()->when($for, fn ($q) => $q->whereNot(fn ($q) => $q->where('subject_type', $for->getMorphClass())->where('subject_id', $for->id)));
+        $uses = fn () => $discount->redemptions()
+            ->when($for, fn ($q) => $q->whereNot(fn ($q) => $q->where('subject_type', $for->getMorphClass())->where('subject_id', $for->id)))
+            ->when($lock, fn ($q) => $q->sharedLock());
         $left = [];
         if ($discount->max_uses !== null) {
             $left[] = $discount->max_uses - $uses()->count();

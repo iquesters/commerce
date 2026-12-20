@@ -5,8 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (review of #10, 19 Dec)
+- **Early-bird places and a code's uses are counted on the latest orders**: two people ordering the last one at the same moment could both get it.
+- **A code with a limit per person asks to sign in**: a guest's uses can't be counted, so the limit didn't apply to them.
+
 ### Fixed (19 Dec)
 - **Old links (ULIDs) are converted only while this module's uid migration has run**: not before `migrate`, and not after a rollback, when a redirect to the new uid found nothing (foundation `Uid::acceptLegacyFor()` with the migration's name).
+
+### Added (19 Dec): reports
+- **Numbers on the Commerce dashboard** (`Reports\CommerceNumbers`): *Sales* (paid this month, in the viewer's time zone), *Sales so far*, *To be checked* and *Waiting to be paid*, for the organisations the person administers.
+- **The Sales report** (`Reports\SalesReport`, shown by `iquesters/report`): one row per thing ordered (tickets, memberships, donations…) with the order, buyer, status and amount; filters Type, Status and Item; quick filters Paid and Waiting to be paid; totals Paid, All orders, Items and Orders; charts Orders over time, By type and Best sellers; a row opens the order.
 
 ### Fixed (18 Dec)
 - **Friendlier reason when the time to pay ran out:** *Time's up! This was held for you, but the payment didn't come through in time, so it's been released. Try again while there's room, or if you already paid, send the organisers your reference ORD-0001.*
