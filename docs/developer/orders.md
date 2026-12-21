@@ -23,6 +23,27 @@ $order = app(\Iquesters\Commerce\Services\OrderService::class)->create(
 - A **bundle** becomes one line per item: `unit_price` (the item's own price), `discount` (own price − price in the bundle), `price` (paid), with `meta.bundle` = the bundle's name.
 - A total of 0 is **paid at once**.
 
+## Discount codes
+
+Pass the code the buyer typed as the option `code`, to `create()` and `change()`:
+
+```php
+$order = $orders->create($organisation, $buyer, $items, ['code' => 'SPEAKER2027']);
+$order->discount_code;     // "SPEAKER2027"
+$order->discount_total;    // what came off
+$order->isComplimentary(); // a code made it free
+```
+
+- The code is a discount with a code (Products → Discounts & coupons). Automatic discounts don't come off orders.
+- Each unit the code comes off is one use. With fewer uses left than units, only the first ones get it.
+- A code that can't be used, or comes off nothing, refuses the order: `OrderException` with `errors.code`.
+- `change()` without `code` keeps the order's own code (dropped when it doesn't work any more); with `code` set, that one is used; an empty one takes it off.
+- Cancelling an order gives its uses back.
+
+`quote($organisation, $items, ['code' => …, 'user_id' => …, 'order' => $order])` prices items without making an order: `lines` (with `code_off`), totals, and `code` (`code`, `ok`, `message`). `Services\DiscountCodes::existFor($products)` says whether a form should ask for a code.
+
+A discount for one thing of your module (one event's tickets) has `ref_type` / `ref_id`, matched with the product's own.
+
 ## Moving it
 
 | Call | From → to |

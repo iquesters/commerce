@@ -2,6 +2,7 @@
 
 namespace Iquesters\Commerce\Tests\Feature;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Iquesters\Commerce\Events\OrderPaid;
 use Iquesters\Commerce\Models\Order;
@@ -207,6 +208,58 @@ class OrderTest extends TestCase
 
         $this->orders()->cancel($first, 'Changed plans');
         $this->assertSame(2, $seat->fresh()->stockLeft());
+    }
+
+    public function test_an_order_out_of_time_is_only_cancelled_while_nothing_was_paid_or_sent(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $seat = $this->makeProduct($organisation, ['name' => 'Seat', 'type' => 'ticket', 'price' => 100, 'track_stock' => true, 'stock_quantity' => 9]);
+        $late = function () use ($organisation, $seat): Order {
+            $order = $this->orders()->create($organisation, [], [['product' => $seat]]);
+
+            return $this->orders()->payBy($order, now()->subMinute());
+        };
+
+        // Each of these is loaded while it waits for payment, and changes before it is cancelled.
+        [$sent, $paid, $renewed, $unlimited, $due] = [$late(), $late(), $late(), $late(), $late()];
+        $this->orders()->markUnderReview(Order::query()->find($sent->id), 'UTR 123456789012');
+        $this->orders()->markPaid(Order::query()->find($paid->id));
+        $this->orders()->payBy(Order::query()->find($renewed->id), now()->addMinutes(20));
+        $this->orders()->payBy(Order::query()->find($unlimited->id), null);
+
+        $this->assertSame([Order::STATUS_AWAITING_PAYMENT, Order::STATUS_AWAITING_PAYMENT], [$sent->status, $paid->status]);
+        $this->assertSame([false, false, false, false, true], array_map(fn (Order $order) => $this->orders()->expire($order, 'Not paid in time'), [$sent, $paid, $renewed, $unlimited, $due]));
+        $this->assertSame(
+            [Order::STATUS_UNDER_REVIEW, Order::STATUS_PAID, Order::STATUS_AWAITING_PAYMENT, Order::STATUS_AWAITING_PAYMENT, Order::STATUS_CANCELLED],
+            array_map(fn (Order $order) => $order->fresh()->status, [$sent, $paid, $renewed, $unlimited, $due]),
+        );
+        // Only the cancelled one gives its seat back.
+        $this->assertSame(5, $seat->fresh()->stockLeft());
+        // An order that never had a limit isn't out of time either.
+        $this->assertFalse($this->orders()->expire($this->orders()->create($organisation, [], [['product' => $seat]])));
+    }
+
+    public function test_paying_locks_what_is_valid_for_a_time_before_the_order_as_ordering_does(): void
+    {
+        $organisation = $this->makeOrganisation();
+        [$pass, $membership] = $this->meetProducts($organisation);
+        $locks = function (Product $product) use ($organisation): array {
+            $order = $this->orders()->create($organisation, ['name' => 'Rahul Sen'], [['product' => $product]]);
+            $tables = [];
+            DB::listen(function ($query) use (&$tables) {
+                if (str_contains($query->sql, 'for update')) {
+                    $tables[] = preg_match('/from [`"](\w+)[`"]/', $query->sql, $found) ? $found[1] : '?';
+                }
+            });
+            $this->orders()->markPaid($order);
+            $seen = $tables;
+            $tables = null;
+
+            return [$seen, $order->fresh()->status];
+        };
+
+        $this->assertSame([['orders'], Order::STATUS_PAID], $locks($pass));
+        $this->assertSame([['products', 'orders'], Order::STATUS_PAID], $locks($membership));
     }
 
     public function test_admins_manage_bundles_and_see_their_organisations_orders(): void

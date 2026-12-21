@@ -5,6 +5,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (review, 21 Dec)
+- **`OrderService::expire()`: cancel an order whose time to pay ran out, only if it still did.** It is looked at again once it is locked; when payment details came in the meantime, or it was paid, got a new time or has no limit any more, it stays (`false`). For modules that sell with a time to pay (`pay_by`).
+- **Buying at an early-bird price while such an order is cancelled can't deadlock** (`OrderService`): making an order locked the product and then the other orders at that price, cancelling or changing one did it the other way round, and MySQL stopped one of them. All three lock the products first (by id), then the order, and try again up to 3 times if the database still stops them (inside a caller's own transaction, that one has to).
+- **Confirming a payment can't deadlock with someone ordering at an early-bird price** (`OrderService::markPaid()`, `lockToPay()`): for products valid for a time (e.g. a membership) one locked the order and then its lines, the other the lines and then the order, and MySQL stopped the confirmation. Both take the product first now. A module that locks the order itself before `markPaid()` uses `lockToPay()`.
+- **Needs foundation 2.6** (`composer.json`): `Support\Uid` (with `acceptLegacyFor()`), `Support\AccountLifecycle` and `Reporting\` (`Report`, `ReportScope`, `DashboardNumbers`) all come with 2.6.0 (iquesters/foundation#48); 2.5.0 has none of them, and `^2.6` doesn't accept it. Release foundation 2.6.0 before this module.
+- **Needs user-interface 2.11** (`composer.json`): this module writes the new 36-character uids into its form schemas, and an older one's columns hold 26.
+
+### Fixed (review of #10, 19 Dec)
+- **Early-bird places and a code's uses are counted on the latest orders**: two people ordering the last one at the same moment could both get it.
+- **A code with a limit per person asks to sign in**: a guest's uses can't be counted, so the limit didn't apply to them.
+
+### Fixed (19 Dec)
+- **Old links (ULIDs) are converted only while this module's uid migration has run**: not before `migrate`, and not after a rollback, when a redirect to the new uid found nothing (foundation `Uid::acceptLegacyFor()` with the migration's name).
+
+### Added (19 Dec): reports
+- **Numbers on the Commerce dashboard** (`Reports\CommerceNumbers`): *Sales* (paid this month, in the viewer's time zone), *Sales so far*, *To be checked* and *Waiting to be paid*, for the organisations the person administers.
+- **The Sales report** (`Reports\SalesReport`, shown by `iquesters/report`): one row per thing ordered (tickets, memberships, donations…) with the order, buyer, status and amount; filters Type, Status and Item; quick filters Paid and Waiting to be paid; totals Paid, All orders, Items and Orders; charts Orders over time, By type and Best sellers; a row opens the order.
+
+### Fixed (18 Dec)
+- **Friendlier reason when the time to pay ran out:** *Time's up! This was held for you, but the payment didn't come through in time, so it's been released. Try again while there's room, or if you already paid, send the organisers your reference ORD-0001.*
+- **`Order::ranOutOfTime()`** (18 Dec, UI test): an order cancelled at or after its `pay_by`; `notPayableReason()` then says *The time to pay ran out, so this order is cancelled. Please contact the organisers.* (before, only *This order is cancelled.*).
+
+### Added
+- **An order's time to pay** (`orders.pay_by`, `OrderService::payBy()`), set by the module that sells (e.g. the event's time to book): after it the order isn't payable (`isPayable()` false, `timeUp()`), and `notPayableReason()` says why, for the payer. Null: no time limit, as before. Run `php artisan migrate`.
+- **Price phases (early bird)**: a product can be cheaper for a while: until a date and time, for the first so many sold at that price, or both, whichever ends first; then its regular price comes back by itself. `products.price_phases` (migration `2026_12_11_000002`, adds only), `Support\PricePhase`, `Support\PhasePrices`, `Support\EarlyBird` (the form fields, rules and checks other modules reuse, e.g. event tickets). `Product::priceNow()`, `phaseNow()`, `phaseText()` ("Early bird until 20 Dec, then ₹600"), `soldAt()`. Orders price each line at today's price and keep it (`order_lines.meta.price_phase`); "the first 50" counts only units sold at the early price, and an order being changed keeps its own. The product form has the early-bird fields.
+- **Discount codes on orders** (a free pass is a code for 100% off): `OrderService::create()` and `change()` take a `code`; `OrderService::quote()` prices items with a code without making an order. Each ticket or item the code comes off is one use, so a code with three uses left covers three of a family's four tickets. A code that doesn't work refuses the order, with the reason under `errors.code`. Cancelling or changing an order gives its uses back. New `Services\DiscountCodes`, `Support\CodeDiscount`; new column `orders.discount_code`; `Order::isComplimentary()`.
+- **A discount can be for one thing** of another module (`product_discounts.ref_type` / `ref_id`, as products already had), e.g. one event's tickets. Run `php artisan migrate`.
+- Deleting or merging accounts (foundation `AccountLifecycle`, `Support\AccountData`): an order whose payment is being checked holds the deletion up; a deleted account's orders stay with the buyer as "Deleted user" (no email, mobile or notes), one still waiting for payment is cancelled (its stock comes back); merging moves orders and discount uses.
+
+### Changed
+- **Product, discount, order and order line uids are UUIDv7.** New rows get a UUIDv7 (`Uid::make()`, needs foundation with `Support\Uid`). The migration `2026_12_09_000002_…_uids_to_uuid7` converts the rows there are: each old ULID becomes its UUIDv7 by a fixed rule (the same 128 bits with the version and variant set, so the time order is kept) and is kept in a new `legacy_uid` column; `uid` becomes 36 characters wide. Nothing is deleted and it can run again. Old links and API calls with ULIDs keep working: the routes take both (`Uid::PATTERN`) and foundation's `ConvertLegacyUids` sends a page to its new address (301) or converts the call in place.
+- **A donation always has a suggested amount**: when its organiser hasn't picked one of its suggested amounts to highlight (or the one picked is no longer offered), the middle one is suggested (₹500 · ₹1,000 · ₹2,000 → ₹1,000; of two, the lower). `Product::highlightedAmount()`. The donation's settings page still shows only what the organiser chose.
+
 ### Fixed
 - **Every column header sorts**, by what the column shows (a status by its status, an amount by the amount, a date by the date), not only a few; **Shift-click sorts by several columns** (`?sort=status_label,-created_at`). Columns worked out per row (Products: On sale, Stock) no longer show a sort arrow that did nothing. Orders: Buyer and Organisation; Discounts: How, Discount, Applies to, Used.
 
