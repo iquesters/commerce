@@ -7,6 +7,7 @@ use Iquesters\Commerce\Enums\Module;
 use Iquesters\Commerce\Events\OrderPaid;
 use Iquesters\Commerce\Events\OrderStatusChanged;
 use Iquesters\Commerce\Models\Order;
+use Iquesters\Commerce\Models\OrderLine;
 use Iquesters\Commerce\Models\OrderStatusHistory;
 use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Models\ProductDiscount;
@@ -457,12 +458,28 @@ class OrderService
         return $this->move($order, Order::STATUS_UNDER_REVIEW, $note, $by);
     }
 
+    /**
+     * Lock an order to mark it paid, in your own transaction. Paying writes dates on the lines of what
+     * is valid for a time (e.g. a membership), and someone ordering such a product at an early-bird
+     * price holds the product while they read those lines and then their orders. So these products come
+     * first, then the order; the other way round the two wait for each other (a deadlock). Nothing is
+     * written on other lines (e.g. tickets), so their products aren't held up.
+     */
+    public function lockToPay(Order $order): Order
+    {
+        $this->lockProducts($order->lines()->with('product')->get()
+            ->filter(fn (OrderLine $line) => $line->product && $line->product->validity !== Product::VALIDITY_NONE)
+            ->pluck('product_id')->unique()->all());
+
+        return Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+    }
+
     /** Paid: the lines get their validity, and OrderPaid is fired once the change is saved. */
     public function markPaid(Order $order, ?string $note = null, ?int $by = null): Order
     {
         $from = null;
         $order = DB::transaction(function () use ($order, $note, $by, &$from) {
-            $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $order = $this->lockToPay($order);
             $this->assertMove($order, Order::STATUS_PAID);
             $from = $order->status;
             $paidAt = now();
@@ -474,7 +491,7 @@ class OrderService
             $this->history($order, $from, Order::STATUS_PAID, $note, $by);
 
             return $order;
-        });
+        }, self::TRIES);
 
         static::logInfo('Order paid', ['order' => $order->reference, 'by' => $by]);
         OrderStatusChanged::dispatch($order, $from, Order::STATUS_PAID, $note);
@@ -497,14 +514,14 @@ class OrderService
 
     /**
      * Cancel an order whose time to pay ran out. It is looked at again once it is locked: when
-     * payment details came in the meantime, or it was paid or got a new time, it stays as it is.
+     * payment details came in the meantime, or it was paid, got a new time or has no limit any
+     * more, it stays as it is.
      *
      * @return bool whether it was cancelled
      */
     public function expire(Order $order, ?string $reason = null, ?int $by = null): bool
     {
-        return $this->end($order, $reason, $by, fn (Order $now) => in_array($now->status, [Order::STATUS_AWAITING_PAYMENT, Order::STATUS_REJECTED], true)
-            && ! $now->pay_by?->isFuture()) !== null;
+        return $this->end($order, $reason, $by, fn (Order $now) => $now->timeUp()) !== null;
     }
 
     /** @param  ?\Closure(Order): bool  $only  asked with the locked order; false: nothing happens (null is returned) */
