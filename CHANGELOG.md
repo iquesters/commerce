@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (review, 21 Dec)
+- **Buying at an early-bird price while such an order is cancelled can't deadlock** (`OrderService`): making an order locked the product and then the other orders at that price, cancelling or changing one did it the other way round, and MySQL stopped one of them. All three lock the products first (by id), then the order, and try again up to 3 times if the database still stops them (inside a caller's own transaction, that one has to).
+
 ### Fixed (review of #10, 19 Dec)
 - **Early-bird places and a code's uses are counted on the latest orders**: two people ordering the last one at the same moment could both get it.
 - **A code with a limit per person asks to sign in**: a guest's uses can't be counted, so the limit didn't apply to them.

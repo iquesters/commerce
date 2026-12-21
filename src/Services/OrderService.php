@@ -29,6 +29,9 @@ class OrderService
 {
     use Loggable;
 
+    /** How often making, changing or cancelling an order is tried when the database stops it (a deadlock). */
+    private const TRIES = 3;
+
     public function __construct(private DiscountCodes $codes) {}
 
     /**
@@ -46,7 +49,9 @@ class OrderService
         $admin = (bool) ($options['admin'] ?? false);
         $by = $options['by'] ?? null;
 
-        $order = DB::transaction(function () use ($organisation, $buyer, $items, $options, $admin, $by) {
+        $productIds = $this->productIds($items);
+        $order = DB::transaction(function () use ($organisation, $buyer, $items, $options, $admin, $by, $productIds) {
+            $this->lockProducts($productIds);
             $code = $this->hasCode($options) ? $this->codes->open((int) $organisation->id, $options['code'], $buyer['user_id'] ?? null, lock: true) : null;
             [$lines, $reservations] = $this->buildLines($organisation, $items, $admin, $code, new PhasePrices(lock: true));
             $this->assertUsed($code);
@@ -84,7 +89,7 @@ class OrderService
             $this->history($order, null, Order::STATUS_AWAITING_PAYMENT, $code?->message((string) $order->currency), $by);
 
             return $order;
-        });
+        }, self::TRIES);
 
         static::logInfo('Order created', ['order' => $order->reference, 'total' => (string) $order->total, 'by' => $by]);
 
@@ -302,7 +307,10 @@ class OrderService
         $admin = (bool) ($options['admin'] ?? false);
         $by = $options['by'] ?? null;
 
-        $order = DB::transaction(function () use ($order, $items, $admin, $by, $options) {
+        // What it held, and what it will hold.
+        $productIds = [...array_keys($order->reserved()), ...$this->productIds($items)];
+        $order = DB::transaction(function () use ($order, $items, $admin, $by, $options, $productIds) {
+            $this->lockProducts($productIds);
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             if (! $order->isChangeable()) {
                 throw OrderException::for('order', $order->paymentStarted() && $order->status === Order::STATUS_AWAITING_PAYMENT
@@ -343,7 +351,7 @@ class OrderService
             $this->history($order, $order->status, $order->status, $note, $by);
 
             return $order;
-        });
+        }, self::TRIES);
 
         static::logInfo('Order changed', ['order' => $order->reference, 'total' => (string) $order->total, 'by' => $by]);
 
@@ -390,6 +398,46 @@ class OrderService
         }
 
         return $order->fresh();
+    }
+
+    /**
+     * Making, changing and cancelling an order lock in the same order, so two at once can't wait
+     * for each other: the products first (by id), then the order. (Counting an early-bird price's
+     * sales reads the other orders of a product, with that product held.)
+     *
+     * @param  array<int, int|string>  $ids
+     */
+    private function lockProducts(array $ids): void
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids !== []) {
+            Product::query()->whereKey($ids)->orderBy('id')->lockForUpdate()->pluck('id');
+        }
+    }
+
+    /**
+     * The products the items are, and a bundle's items. Read before the transaction (what is
+     * locked in it is then read as it is now); one that can't be found is refused by buildLines().
+     *
+     * @return array<int, int>
+     */
+    private function productIds(array $items): array
+    {
+        $ids = [];
+        foreach ($items as $item) {
+            $product = $item['product'] ?? null;
+            $product = match (true) {
+                $product instanceof Product => $product,
+                is_int($product) => Product::query()->find($product),
+                is_string($product) && $product !== '' => Product::query()->where('uid', $product)->first(),
+                default => null,
+            };
+            if ($product) {
+                array_push($ids, (int) $product->id, ...($product->isBundle() ? $product->bundleItems()->pluck('product_id')->map(fn ($id) => (int) $id)->all() : []));
+            }
+        }
+
+        return $ids;
     }
 
     /** Give back the stock the order holds (kept on its first line). */
@@ -444,7 +492,9 @@ class OrderService
     /** Cancelled: the stock it held and the uses of its code are given back. */
     public function cancel(Order $order, ?string $reason = null, ?int $by = null): Order
     {
-        $order = DB::transaction(function () use ($order, $reason, $by) {
+        $productIds = array_keys($order->reserved());
+        $order = DB::transaction(function () use ($order, $reason, $by, $productIds) {
+            $this->lockProducts($productIds);
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertMove($order, Order::STATUS_CANCELLED);
             $from = $order->status;
@@ -454,7 +504,7 @@ class OrderService
             $this->history($order, $from, Order::STATUS_CANCELLED, $reason, $by);
 
             return $order;
-        });
+        }, self::TRIES);
         OrderStatusChanged::dispatch($order, null, Order::STATUS_CANCELLED, $reason);
 
         return $order->fresh('lines');

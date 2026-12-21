@@ -2,6 +2,8 @@
 
 namespace Iquesters\Commerce\Tests\Feature;
 
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Commerce\Tests\TestCase;
@@ -60,6 +62,39 @@ class EarlyBirdTest extends TestCase
         $this->assertSame(500.0, $product->fresh()->priceNow());
         $this->assertSame('1000.00', $this->orders()->create($club, ['name' => 'C'], [['product' => $product->fresh(), 'quantity' => 2]])->total);
         $this->assertSame(600.0, $product->fresh()->priceNow());
+    }
+
+    public function test_every_change_locks_the_products_first_then_the_order(): void
+    {
+        $club = $this->makeOrganisation();
+        $one = $this->makeProduct($club, ['name' => 'One', 'price' => 600, 'price_phases' => [['price' => 500, 'first' => 3]]]);
+        $two = $this->makeProduct($club, ['name' => 'Two', 'price' => 300]);
+        $locks = function (callable $do): array {
+            $seen = [];
+            DB::listen(function ($query) use (&$seen) {
+                if (preg_match('/from `(products|orders)`.*(for update)/s', $query->sql, $m)) {
+                    $seen[] = [$m[1], $query->sql];
+                }
+            });
+            $do();
+            DB::getEventDispatcher()?->forget(QueryExecuted::class);
+
+            return $seen;
+        };
+
+        // Both products by id, however they were chosen; then what each step needs, held already.
+        $order = null;
+        $create = $locks(function () use (&$order, $club, $one, $two) {
+            $order = $this->orders()->create($club, ['name' => 'A'], [['product' => $two], ['product' => $one]]);
+        });
+        $this->assertSame('products', $create[0][0]);
+        preg_match('/in \(([\d, ]+)\).*order by `id` asc/s', $create[0][1], $ids);
+        $this->assertEqualsCanonicalizing([$one->id, $two->id], array_map('intval', explode(',', $ids[1] ?? '')));
+        $change = $locks(fn () => $this->orders()->change($order->fresh(), [['product' => $one]]));
+        $this->assertSame(['products', 'orders'], array_slice(array_column($change, 0), 0, 2));
+        $cancel = $locks(fn () => $this->orders()->cancel($order->fresh()));
+        $this->assertSame(['products', 'orders'], array_slice(array_column($cancel, 0), 0, 2));
+        $this->assertSame(500.0, $one->fresh()->priceNow());
     }
 
     public function test_a_bundle_is_cheaper_by_what_its_items_are(): void
