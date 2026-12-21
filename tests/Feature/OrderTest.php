@@ -209,6 +209,32 @@ class OrderTest extends TestCase
         $this->assertSame(2, $seat->fresh()->stockLeft());
     }
 
+    public function test_an_order_out_of_time_is_only_cancelled_while_nothing_was_paid_or_sent(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $seat = $this->makeProduct($organisation, ['name' => 'Seat', 'type' => 'ticket', 'price' => 100, 'track_stock' => true, 'stock_quantity' => 9]);
+        $late = function () use ($organisation, $seat): Order {
+            $order = $this->orders()->create($organisation, [], [['product' => $seat]]);
+
+            return $this->orders()->payBy($order, now()->subMinute());
+        };
+
+        // Each of these is loaded while it waits for payment, and changes before it is cancelled.
+        [$sent, $paid, $renewed, $due] = [$late(), $late(), $late(), $late()];
+        $this->orders()->markUnderReview(Order::query()->find($sent->id), 'UTR 123456789012');
+        $this->orders()->markPaid(Order::query()->find($paid->id));
+        $this->orders()->payBy(Order::query()->find($renewed->id), now()->addMinutes(20));
+
+        $this->assertSame([Order::STATUS_AWAITING_PAYMENT, Order::STATUS_AWAITING_PAYMENT], [$sent->status, $paid->status]);
+        $this->assertSame([false, false, false, true], array_map(fn (Order $order) => $this->orders()->expire($order, 'Not paid in time'), [$sent, $paid, $renewed, $due]));
+        $this->assertSame(
+            [Order::STATUS_UNDER_REVIEW, Order::STATUS_PAID, Order::STATUS_AWAITING_PAYMENT, Order::STATUS_CANCELLED],
+            array_map(fn (Order $order) => $order->fresh()->status, [$sent, $paid, $renewed, $due]),
+        );
+        // Only the cancelled one gives its seat back.
+        $this->assertSame(6, $seat->fresh()->stockLeft());
+    }
+
     public function test_admins_manage_bundles_and_see_their_organisations_orders(): void
     {
         $organisation = $this->makeOrganisation();

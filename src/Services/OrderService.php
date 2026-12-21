@@ -492,10 +492,31 @@ class OrderService
     /** Cancelled: the stock it held and the uses of its code are given back. */
     public function cancel(Order $order, ?string $reason = null, ?int $by = null): Order
     {
+        return $this->end($order, $reason, $by);
+    }
+
+    /**
+     * Cancel an order whose time to pay ran out. It is looked at again once it is locked: when
+     * payment details came in the meantime, or it was paid or got a new time, it stays as it is.
+     *
+     * @return bool whether it was cancelled
+     */
+    public function expire(Order $order, ?string $reason = null, ?int $by = null): bool
+    {
+        return $this->end($order, $reason, $by, fn (Order $now) => in_array($now->status, [Order::STATUS_AWAITING_PAYMENT, Order::STATUS_REJECTED], true)
+            && ! $now->pay_by?->isFuture()) !== null;
+    }
+
+    /** @param  ?\Closure(Order): bool  $only  asked with the locked order; false: nothing happens (null is returned) */
+    private function end(Order $order, ?string $reason, ?int $by, ?\Closure $only = null): ?Order
+    {
         $productIds = array_keys($order->reserved());
-        $order = DB::transaction(function () use ($order, $reason, $by, $productIds) {
+        $order = DB::transaction(function () use ($order, $reason, $by, $productIds, $only) {
             $this->lockProducts($productIds);
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($only && ! $only($order)) {
+                return null;
+            }
             $this->assertMove($order, Order::STATUS_CANCELLED);
             $from = $order->status;
             $this->release($order);
@@ -505,6 +526,9 @@ class OrderService
 
             return $order;
         }, self::TRIES);
+        if (! $order) {
+            return null;
+        }
         OrderStatusChanged::dispatch($order, null, Order::STATUS_CANCELLED, $reason);
 
         return $order->fresh('lines');

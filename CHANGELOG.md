@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Fixed (review, 21 Dec)
+- **`OrderService::expire()`: cancel an order whose time to pay ran out, only if it still did.** It is looked at again once it is locked; when payment details came in the meantime, or it was paid or got a new time, it stays (`false`). For modules that sell with a time to pay (`pay_by`).
 - **Buying at an early-bird price while such an order is cancelled can't deadlock** (`OrderService`): making an order locked the product and then the other orders at that price, cancelling or changing one did it the other way round, and MySQL stopped one of them. All three lock the products first (by id), then the order, and try again up to 3 times if the database still stops them (inside a caller's own transaction, that one has to).
+- **Needs foundation 2.6** (`composer.json`): `Support\Uid` (with `acceptLegacyFor()`), `Support\AccountLifecycle` and `Reporting\` (`Report`, `ReportScope`, `DashboardNumbers`) all come with 2.6.0 (iquesters/foundation#48); 2.5.0 has none of them, and `^2.6` doesn't accept it. Release foundation 2.6.0 before this module.
 - **Needs user-interface 2.11** (`composer.json`): this module writes the new 36-character uids into its form schemas, and an older one's columns hold 26.
 
 ### Fixed (review of #10, 19 Dec)
