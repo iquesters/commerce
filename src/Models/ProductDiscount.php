@@ -5,6 +5,7 @@ namespace Iquesters\Commerce\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Iquesters\Commerce\Support\CommerceActivity;
 use Iquesters\Foundation\Support\Uid;
 
 /**
@@ -61,6 +62,7 @@ class ProductDiscount extends Model
             // Codes are matched without regard to case or spaces.
             $discount->code = self::normaliseCode($discount->code);
         });
+        static::deleted(CommerceActivity::deleted(...));
     }
 
     public static function normaliseCode(?string $code): ?string

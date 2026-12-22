@@ -2,11 +2,11 @@
 
 namespace Iquesters\Commerce\Support;
 
-use Illuminate\Support\Facades\Log;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Commerce\Models\ProductDiscountRedemption;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Foundation\Support\AccountLifecycle;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
  * This module's part when someone deletes their account or merges two (foundation
@@ -19,6 +19,8 @@ use Iquesters\Foundation\Support\AccountLifecycle;
  */
 final class AccountData
 {
+    use Loggable;
+
     public const DELETED_NAME = 'Deleted user';
 
     public static function register(): void
@@ -46,7 +48,7 @@ final class AccountData
             try {
                 $orders->cancel($order, 'The buyer deleted their account.');
             } catch (\Throwable $e) {
-                Log::warning('A deleted account\'s unpaid order was not cancelled: '.$e->getMessage(), ['order_id' => $order->id]);
+                static::logWarning('A deleted account\'s unpaid order was not cancelled: '.$e->getMessage(), ['order_id' => $order->id]);
             }
         }
 

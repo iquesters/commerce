@@ -5,6 +5,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (22 Dec): a new version doesn't break a payment
+- **The time to pay an order stands still** while a new version goes live, and goes on afterwards.
+
+### Added (22 Dec): History tab
+- **Records open with a History tab** for super-admins and the organisation's admins. After the update, run the module's seeder once: it adds the tab to the tables.
+
+### Changed (22 Dec): 0 = the system (team rule)
+- **`created_by` / `updated_by` are a user's id, `0` for the system (a seeder, a job, a visitor not signed in), and empty only when our code forgot to say who**, so a mistake can be found (foundation `Support\Author`). Migration `2026_12_22_000009_commerce_authors_zero_is_system`: the columns are nullable with no default and no foreign key to users, and the rows that were empty, which meant the system, become 0. An order cancelled because its time ran out is the system's change.
+
+### Added (22 Dec): who changed a price (activity log)
+- **Products, discounts and cancelled orders are in the activity log** (foundation `ActivityLog`, `Support\CommerceActivity`), with the organisation, and one info line in the log: a product added or changed (old and new price, price steps, status, name, validity, stock, bundle items…), a discount added or changed (its name and code only as *changed*: a code is as good as money), an order cancelled by an admin. A save is one entry; one that changes nothing makes none.
+- Recorded where an admin saves them, not by the models: saving an event saves all its tickets, and the event module records its own ticket prices and codes.
+- **Every cancelled order has a line in the log** (`OrderService`), also one whose time to pay ran out.
+
+### Added (22 Dec)
+- **Its tables are registered as entities** (CommerceSeeder): whose record it is, which fields are personal (masked in the activity log, in a person's export), what each belongs to. The generic entity API may only read them, and only platform admins; nothing changes for the module's own pages. Run `commerce:seed`.
+
+### Changed (22 Dec): no JSON in products and order lines (team rule)
+- **A product's price steps are a table** (migration `2026_12_22_000001_product_price_phases_table`): `products.price_phases` → `product_price_phases` (label, price, until in UTC, first). `$product->price_phases` reads and writes them as before; they come with the product (one query for a list).
+- **An order line's notes are columns, a table and metas** (migration `…000002_order_line_meta_to_tables`): `order_lines.meta` → `price_phase` and `discount_code` (columns), the stock an order holds → `order_reservations` (was `_reserved` on its first line; `Order::reserved()` reads it), and what the selling module notes (the person, meal, ticket, donor…) → `order_line_metas`. `$line->meta` reads and writes them as before (values come back as text). Code that searched `meta->…` in SQL now searches the metas (community's membership lines, the early-bird count).
+- Every row is converted; `down()` puts the JSON back. Checked on a copy of a database: forward and back gives the same values.
+- **One value per product and key in `product_metas`** (migration `…000003_product_metas_unique_key`): the unique index the other meta tables have (a key saved twice would keep its newest row; none were found).
+
 ### Fixed (review, 21 Dec)
 - **`OrderService::expire()`: cancel an order whose time to pay ran out, only if it still did.** It is looked at again once it is locked; when payment details came in the meantime, or it was paid, got a new time or has no limit any more, it stays (`false`). For modules that sell with a time to pay (`pay_by`).
 - **Buying at an early-bird price while such an order is cancelled can't deadlock** (`OrderService`): making an order locked the product and then the other orders at that price, cancelling or changing one did it the other way round, and MySQL stopped one of them. All three lock the products first (by id), then the order, and try again up to 3 times if the database still stops them (inside a caller's own transaction, that one has to).

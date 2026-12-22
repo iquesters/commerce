@@ -132,7 +132,7 @@ class DiscountCodeTest extends TestCase
         $this->code(['code' => 'TWO', 'max_uses' => 2]);
         $bulk = $this->order([['product' => $this->pass, 'quantity' => 5]], 'TWO');
         $this->assertSame([[2, '0.00'], [3, '1800.00']], $bulk->lines->map(fn ($l) => [$l->quantity, $l->line_total])->all());
-        $this->assertSame([$this->pass->id => 5], $bulk->lines[0]->meta['_reserved']);
+        $this->assertSame([$this->pass->id => 5], $bulk->reserved());
     }
 
     public function test_only_what_it_is_for_and_never_a_donation(): void

@@ -6,7 +6,10 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
+use Iquesters\Foundation\System\Traits\HasMetas;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Commerce\Support\CommerceActivity;
 use Iquesters\Commerce\Support\PhasePrices;
 use Iquesters\Commerce\Support\PricePhase;
 use Iquesters\Foundation\Support\Uid;
@@ -24,6 +27,8 @@ use Iquesters\Foundation\Support\Uid;
  */
 class Product extends Model
 {
+    use HasMetas;
+
     public const TYPES = ['membership', 'ticket', 'bundle', 'merchandise', 'donation', 'other'];
 
     public const STATUS_ACTIVE = 'active';
@@ -59,7 +64,6 @@ class Product extends Model
 
     protected $casts = [
         'price' => 'decimal:2',
-        'price_phases' => 'array',
         'min_amount' => 'decimal:2',
         'max_amount' => 'decimal:2',
         'valid_from' => 'date',
@@ -73,12 +77,58 @@ class Product extends Model
         'valid_for' => 'integer',
     ];
 
+    /** Its phases come with it (one query for a whole list): prices are read everywhere. */
+    protected $with = ['phases'];
+
+    /** @var list<array<string, mixed>>|null set with price_phases, saved with the product */
+    private ?array $pendingPhases = null;
+
     protected static function booted(): void
     {
         static::creating(function (self $product) {
             $product->uid ??= Uid::make();
             $product->status ??= self::STATUS_ACTIVE;
         });
+        static::saved(fn (self $product) => $product->savePhases());
+        static::deleted(CommerceActivity::deleted(...));
+    }
+
+    /** Its prices before its own price, in order (product_price_phases; no JSON column). */
+    public function phases(): HasMany
+    {
+        return $this->hasMany(ProductPricePhase::class)->orderBy('position');
+    }
+
+    /** As stored before: [{label, price, until, first}], or null without any. */
+    public function getPricePhasesAttribute(): ?array
+    {
+        if ($this->pendingPhases !== null) {
+            return $this->pendingPhases ?: null;
+        }
+        $rows = $this->exists ? $this->phases->map(fn (ProductPricePhase $phase) => $phase->toRow())->all() : [];
+
+        return $rows ?: null;
+    }
+
+    /** Replaces its phases (null or []: none). */
+    public function setPricePhasesAttribute(?array $phases): void
+    {
+        $this->pendingPhases = array_values(array_filter(array_map(fn ($row) => PricePhase::fromArray($row)?->toArray(), (array) $phases)));
+    }
+
+    private function savePhases(): void
+    {
+        if ($this->pendingPhases === null) {
+            return;
+        }
+        $phases = $this->pendingPhases;
+        $this->pendingPhases = null;
+        $this->phases()->delete();
+        foreach ($phases as $position => $phase) {
+            $this->phases()->create(['position' => $position, 'label' => $phase['label'], 'price' => $phase['price'],
+                'until' => $phase['until'] ? Carbon::parse($phase['until'], 'UTC') : null, 'first' => $phase['first']]);
+        }
+        $this->unsetRelation('phases');
     }
 
     public function organisation(): BelongsTo
@@ -167,7 +217,7 @@ class Product extends Model
         return (int) OrderLine::query()
             ->join('orders', 'orders.id', '=', 'order_lines.order_id')
             ->where('order_lines.product_id', $this->id)
-            ->where('order_lines.meta->price_phase', $phase->label)
+            ->where('order_lines.price_phase', $phase->label)
             ->where('orders.status', '!=', Order::STATUS_CANCELLED)
             ->when($except, fn ($q) => $q->where('orders.id', '!=', $except->id))
             ->when($lock, fn ($q) => $q->sharedLock())
@@ -375,15 +425,5 @@ class Product extends Model
             ->orderBy('id')
             ->get()
             ->first(fn (self $p) => $p->isOnSale());
-    }
-
-    public function getMetaValue(string $key): ?string
-    {
-        return $this->metas()->where('meta_key', $key)->value('meta_value');
-    }
-
-    public function setMetaValue(string $key, ?string $value): ProductMeta
-    {
-        return $this->metas()->updateOrCreate(['meta_key' => $key], ['meta_value' => $value, 'status' => 'active']);
     }
 }

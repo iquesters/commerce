@@ -9,7 +9,7 @@ use Iquesters\Commerce\Models\Product;
  * Today's prices of the things on one order: a product with price phases (e.g.
  * early bird for the first 50) is sold at its phase's price while that lasts:
  * until its time, and while fewer than its "first" were sold at that price
- * (counting what this order takes). The lines keep meta.price_phase.
+ * (counting what this order takes). The lines keep it (order_lines.price_phase).
  */
 final class PhasePrices
 {

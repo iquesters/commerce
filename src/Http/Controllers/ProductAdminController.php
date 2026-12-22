@@ -13,10 +13,12 @@ use Illuminate\Validation\ValidationException;
 use Iquesters\Commerce\Enums\Module;
 use Iquesters\Commerce\Models\Product;
 use Iquesters\Commerce\Models\ProductDiscount;
+use Iquesters\Commerce\Support\CommerceActivity;
 use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Commerce\Support\ProductAccess;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Http\ApiResponse;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
 use Iquesters\Organisation\Support\OrganisationContext;
 
@@ -27,6 +29,8 @@ use Iquesters\Organisation\Support\OrganisationContext;
  */
 class ProductAdminController extends Controller
 {
+    use Loggable;
+
     // ---- Products ----------------------------------------------------------
 
     public function products(Request $request): JsonResponse
@@ -58,6 +62,8 @@ class ProductAdminController extends Controller
     {
         [$data, $items] = $this->validatedProduct($request);
         $product = $this->saveProduct($request, $data, $items);
+        CommerceActivity::created($product);
+        static::logInfo('Product created', ['product' => $product->uid, 'organisation_id' => $product->organisation_id, 'by' => $request->user()->id]);
 
         return $this->saved('Product created.', $this->productRow($product), 201);
     }
@@ -66,7 +72,11 @@ class ProductAdminController extends Controller
     {
         $product = $this->findProduct($request, $uid);
         [$data, $items] = $this->validatedProduct($request, $product);
+        $before = CommerceActivity::of($product);
         $product = $this->saveProduct($request, $data, $items, $product);
+        if ($changed = CommerceActivity::changed($before, $product)) {
+            static::logInfo('Product changed', ['product' => $product->uid, 'changed' => $changed, 'by' => $request->user()->id]);
+        }
 
         return $this->saved('Product saved.', $this->productRow($product));
     }
@@ -117,6 +127,8 @@ class ProductAdminController extends Controller
     public function storeDiscount(Request $request): JsonResponse
     {
         $discount = ProductDiscount::create($this->validatedDiscount($request) + ['created_by' => $request->user()->id, 'updated_by' => $request->user()->id]);
+        CommerceActivity::created($discount);
+        static::logInfo('Discount created', ['discount' => $discount->uid, 'organisation_id' => $discount->organisation_id, 'by' => $request->user()->id]);
 
         return $this->saved('Discount created.', $this->discountRow($discount->loadCount('redemptions')), 201);
     }
@@ -124,9 +136,14 @@ class ProductAdminController extends Controller
     public function updateDiscount(Request $request, string $uid): JsonResponse
     {
         $discount = $this->findDiscount($request, $uid);
+        $before = CommerceActivity::of($discount);
         $discount->update($this->validatedDiscount($request, $discount) + ['updated_by' => $request->user()->id]);
+        $discount = $discount->fresh();
+        if ($changed = CommerceActivity::changed($before, $discount)) {
+            static::logInfo('Discount changed', ['discount' => $discount->uid, 'changed' => $changed, 'by' => $request->user()->id]);
+        }
 
-        return $this->saved('Discount saved.', $this->discountRow($discount->fresh()->loadCount('redemptions')));
+        return $this->saved('Discount saved.', $this->discountRow($discount->loadCount('redemptions')));
     }
 
     // ---- Options for the forms' selects -----------------------------------
