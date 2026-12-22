@@ -11,6 +11,7 @@ use Iquesters\Commerce\Models\Order;
 use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Support\ProductAccess;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Organisation\Models\Organisation;
 use Iquesters\Organisation\Support\OrganisationContext;
@@ -85,12 +86,17 @@ class OrderAdminController extends Controller
     {
         $order = $this->find($request, $uid);
         $data = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
+        $from = $order->status;
 
         try {
             $this->orders->cancel($order, $data['reason'], (int) $request->user()->id);
         } catch (OrderException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage(), 'errors' => $e->errors ?: ['reason' => [$e->getMessage()]]], 422);
         }
+        // Cancelled here by an admin; other ways (a registration, time to pay ran out) are in the
+        // order's history, and in the activity log as what they are.
+        ActivityLog::recordChange('commerce.order_cancelled', $order, ['status' => [$from, Order::STATUS_CANCELLED]],
+            ['order' => $order->reference, 'total' => $order->total, 'currency' => $order->currency]);
 
         return response()->json(['success' => true, 'message' => 'Order cancelled; its stock is free again.']);
     }

@@ -2,9 +2,13 @@
 
 namespace Iquesters\Commerce;
 
+use Iquesters\Commerce\Models\Order;
+use Illuminate\Support\Facades\DB;
+use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Commerce\Reports\CommerceNumbers;
 use Iquesters\Commerce\Reports\SalesReport;
 use Iquesters\Commerce\Support\AccountData;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
 use Iquesters\Foundation\Reporting\Report;
 use Iquesters\Foundation\Support\Uid;
@@ -34,5 +38,22 @@ class CommerceServiceProvider extends BaseServiceProvider
         // Deleting or merging accounts (foundation AccountLifecycle): a payment being checked
         // waits, orders kept with the buyer as "Deleted user", or moved.
         AccountData::register();
+
+        // A new version went live: the time to pay stood still meanwhile (foundation Deploying).
+        Deploying::whenOver('commerce', fn (int $seconds) => Order::query()
+            ->whereIn('status', [Order::STATUS_AWAITING_PAYMENT, Order::STATUS_REJECTED])
+            ->where('pay_by', '>', Deploying::since())
+            ->update(['pay_by' => DB::raw('DATE_ADD(pay_by, INTERVAL '.$seconds.' SECOND)')]));
+
+        // Its actions in the activity log, in words (Support\CommerceActivity, OrderAdminController).
+        ActivityLog::actions('commerce', [
+            'product_created' => 'Added a product',
+            'product_changed' => 'Changed a product',
+            'product_deleted' => 'Deleted a product',
+            'discount_created' => 'Added a discount',
+            'discount_changed' => 'Changed a discount',
+            'discount_deleted' => 'Deleted a discount',
+            'order_cancelled' => 'Cancelled an order',
+        ]);
     }
 }

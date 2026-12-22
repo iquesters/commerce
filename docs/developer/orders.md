@@ -22,6 +22,7 @@ $order = app(\Iquesters\Commerce\Services\OrderService::class)->create(
 
 - A **bundle** becomes one line per item: `unit_price` (the item's own price), `discount` (own price − price in the bundle), `price` (paid), with `meta.bundle` = the bundle's name.
 - A total of 0 is **paid at once**.
+- A line's `meta` (what the selling module notes) is read and written as an array, but kept without JSON (team rule): `price_phase` and the code (`discount_code`) are columns of `order_lines`, the stock the order holds is `order_reservations` (`$order->reserved()`), the rest is `order_line_metas` (keys with dots for nested values). Values come back as text. To find lines by a note, query the metas: `whereHas('metas', fn ($m) => $m->where('meta_key', 'user_id')->where('meta_value', (string) $id))`.
 
 ## Discount codes
 

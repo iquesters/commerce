@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Collection;
+use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Foundation\Support\Uid;
 use Iquesters\Organisation\Models\Organisation;
 
@@ -103,10 +104,10 @@ class Order extends Model
         return $this->hasMany(OrderLine::class)->orderBy('sort')->orderBy('id');
     }
 
-    /** @return array<int, int> product id => how many it holds (kept on its first line; given back if it's cancelled) */
+    /** @return array<int, int> product id => how many it holds (order_reservations; given back if it's cancelled) */
     public function reserved(): array
     {
-        return (array) ($this->lines()->reorder('id')->first()?->meta['_reserved'] ?? []);
+        return OrderReservation::query()->where('order_id', $this->id)->orderBy('id')->pluck('quantity', 'product_id')->map(fn ($q) => (int) $q)->all();
     }
 
     /** The uses of its discount code (one per item it came off). */
@@ -162,7 +163,7 @@ class Order extends Model
     /** Its time to pay (pay_by, set by the module that sells) ran out while it waits for payment. */
     public function timeUp(): bool
     {
-        return $this->pay_by !== null && $this->pay_by->isPast()
+        return $this->pay_by !== null && $this->pay_by->lt(Deploying::clock())
             && in_array($this->status, [self::STATUS_AWAITING_PAYMENT, self::STATUS_REJECTED], true);
     }
 

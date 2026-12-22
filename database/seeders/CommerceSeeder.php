@@ -2,6 +2,7 @@
 
 namespace Iquesters\Commerce\Database\Seeders;
 
+use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -46,6 +47,7 @@ class CommerceSeeder extends BaseSeeder
                     'description' => 'Products of the organisations you manage',
                     'schema' => [
                         'entity' => 'products',
+                        'history' => true,
                         // Rows from the product module (limited to the organisations the user manages).
                         'data_url' => '/products/data',
                         'create' => ['form' => self::PRODUCT_FORM, 'label' => 'Add product'],
@@ -76,6 +78,7 @@ class CommerceSeeder extends BaseSeeder
                     'description' => 'Automatic discounts and coupon codes',
                     'schema' => [
                         'entity' => 'product_discounts',
+                        'history' => true,
                         'data_url' => '/products/discounts/data',
                         'create' => ['form' => self::DISCOUNT_FORM, 'label' => 'Add discount'],
                         'dt-options' => [
@@ -104,6 +107,7 @@ class CommerceSeeder extends BaseSeeder
                     'description' => 'What people bought from your organisation, and where each payment is',
                     'schema' => [
                         'entity' => 'orders',
+                        'history' => true,
                         'data_url' => '/orders/data',
                         'record' => [
                             ['html' => '/orders/{uid}/summary', 'title' => 'Order'],
@@ -125,6 +129,24 @@ class CommerceSeeder extends BaseSeeder
                 ],
             ],
         ],
+    ];
+
+    /**
+     * Its tables as entities (foundation's EntityDefinitions): whose record it is, which fields are
+     * personal (masked in logs, in the person's export), what it belongs to. Changed only by this
+     * module's own code: the generic entity API may only read them (platform admins).
+     */
+    protected array $entities = [
+        'products' => ['table_name' => 'products', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
+        'product_price_phases' => ['table_name' => 'product_price_phases', 'fields' => [], 'parent' => ['products', 'product_id'], 'api_writes' => false],
+        'product_bundle_items' => ['table_name' => 'product_bundle_items', 'fields' => [], 'parent' => ['products', 'bundle_id'], 'api_writes' => false],
+        'product_discounts' => ['table_name' => 'product_discounts', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
+        'product_discount_redemptions' => ['table_name' => 'product_discount_redemptions', 'fields' => [], 'person' => 'user_id', 'parent' => ['product_discounts', 'product_discount_id'], 'api_writes' => false],
+        'orders' => ['table_name' => 'orders', 'fields' => [], 'person' => 'user_id', 'personal' => ['buyer_name', 'buyer_email', 'buyer_phone', 'notes'], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
+        'order_lines' => ['table_name' => 'order_lines', 'fields' => [], 'parent' => ['orders', 'order_id'], 'api_writes' => false],
+        'order_reservations' => ['table_name' => 'order_reservations', 'fields' => [], 'parent' => ['orders', 'order_id'], 'api_writes' => false],
+        'order_status_histories' => ['table_name' => 'order_status_histories', 'fields' => [], 'personal' => ['note'], 'parent' => ['orders', 'order_id'], 'api_writes' => false],
+        'order_sequences' => ['table_name' => 'order_sequences', 'fields' => [], 'parent' => ['organisations', 'organisation_id'], 'api_writes' => false],
     ];
 
     protected array $permissions = [
@@ -285,6 +307,7 @@ class CommerceSeeder extends BaseSeeder
 
         $existing = DB::table('form_schemas')->where('slug', $slug)->first(['uid', 'created_at']);
         DB::table('form_schemas')->updateOrInsert(['slug' => $slug], [
+            ...Author::system(),
             'uid' => $existing->uid ?? Uid::make(),
             'name' => $name,
             'description' => "Product module form ({$slug}); commerce:seed rebuilds it",

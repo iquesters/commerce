@@ -14,6 +14,7 @@ use Iquesters\Commerce\Models\ProductDiscount;
 use Iquesters\Commerce\Support\CodeDiscount;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Support\PhasePrices;
+use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
@@ -78,8 +79,8 @@ class OrderService
                 'ref_type' => $options['ref_type'] ?? null,
                 'ref_id' => $options['ref_id'] ?? null,
                 'notes' => $options['notes'] ?? null,
-                'created_by' => $by,
-                'updated_by' => $by,
+                'created_by' => $by ?? Author::current(),
+                'updated_by' => $by ?? Author::current(),
             ]);
 
             $this->saveLines($order, $lines, $reservations);
@@ -345,7 +346,7 @@ class OrderService
                 'discount_code' => $code?->code(),
                 'total' => round($total, 2),
                 'currency' => $lines[0]['currency'] ?? $order->currency,
-                'updated_by' => $by,
+                'updated_by' => $by ?? Author::current(),
             ]);
             $money = fn ($v) => number_format((float) $v, 2);
             $note = trim('Changed: '.$money($before).' → '.$money($total).'. '.(string) ($options['note'] ?? '').($code ? ' '.$code->message((string) $order->currency) : ''));
@@ -375,7 +376,7 @@ class OrderService
     public function startPayment(Order $order, ?int $by = null): Order
     {
         if ($order->payment_started_at === null && $order->status === Order::STATUS_AWAITING_PAYMENT) {
-            $order->forceFill(['payment_started_at' => now(), 'updated_by' => $by])->save();
+            $order->forceFill(['payment_started_at' => now(), 'updated_by' => $by ?? Author::current()])->save();
             $this->history($order, $order->status, $order->status, 'Payment started: the order can no longer be changed.', $by);
         }
 
@@ -394,7 +395,7 @@ class OrderService
             throw OrderException::for('order', "This order is {$order->statusLabel()}: payment details were sent, so it can't be unlocked.");
         }
         if ($order->payment_started_at !== null) {
-            $order->forceFill(['payment_started_at' => null, 'updated_by' => $by])->save();
+            $order->forceFill(['payment_started_at' => null, 'updated_by' => $by ?? Author::current()])->save();
             $this->history($order, $order->status, $order->status, 'Unlocked for changes.', $by);
         }
 
@@ -487,7 +488,7 @@ class OrderService
                 [$validFrom, $validUntil] = $line->product?->validityFor($paidAt) ?? [null, null];
                 $line->update(['valid_from' => $validFrom, 'valid_until' => $validUntil]);
             }
-            $order->update(['status' => Order::STATUS_PAID, 'paid_at' => $paidAt, 'updated_by' => $by]);
+            $order->update(['status' => Order::STATUS_PAID, 'paid_at' => $paidAt, 'updated_by' => $by ?? Author::SYSTEM]);
             $this->history($order, $from, Order::STATUS_PAID, $note, $by);
 
             return $order;
@@ -538,7 +539,7 @@ class OrderService
             $from = $order->status;
             $this->release($order);
             $this->codes->release($order);
-            $order->update(['status' => Order::STATUS_CANCELLED, 'updated_by' => $by]);
+            $order->update(['status' => Order::STATUS_CANCELLED, 'updated_by' => $by ?? Author::SYSTEM]);
             $this->history($order, $from, Order::STATUS_CANCELLED, $reason, $by);
 
             return $order;
@@ -546,6 +547,7 @@ class OrderService
         if (! $order) {
             return null;
         }
+        static::logInfo('Order cancelled', ['order' => $order->reference, 'by' => $by, 'time_ran_out' => $only !== null]);
         OrderStatusChanged::dispatch($order, null, Order::STATUS_CANCELLED, $reason);
 
         return $order->fresh('lines');
@@ -558,7 +560,7 @@ class OrderService
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertMove($order, $status);
             $from = $order->status;
-            $order->update(['status' => $status, 'updated_by' => $by]);
+            $order->update(['status' => $status, 'updated_by' => $by ?? Author::current()]);
             $this->history($order, $from, $status, $note, $by);
 
             return $order;

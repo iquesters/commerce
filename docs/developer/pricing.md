@@ -18,7 +18,7 @@ app(Pricing::class)->redeem($quote, $product, $user, $period);
 
 ## Early bird (price phases)
 
-A product's `price_phases` (`Support\PricePhase`: `price`, `until`, `first`, `label`) make it cheaper for a while: until a time, for the first so many sold at that price, or both. `Product::priceNow()` is today's price, `phaseNow()` the phase in force, `phaseText()` "Early bird until 20 Dec, then ₹600", `priceAfter()` the price after it. `OrderService` prices each line with `Support\PhasePrices` (locking the product while it counts) and keeps the phase in `order_lines.meta.price_phase`, so an order keeps its price and "the first 50" counts only units sold at the early price. `Support\EarlyBird` gives other modules the same form fields, rules and checks (event tickets use it).
+A product's `price_phases` (`Support\PricePhase`: `price`, `until`, `first`, `label`; kept in `product_price_phases`, one row a step, read and written as `$product->price_phases`) make it cheaper for a while: until a time, for the first so many sold at that price, or both. `Product::priceNow()` is today's price, `phaseNow()` the phase in force, `phaseText()` "Early bird until 20 Dec, then ₹600", `priceAfter()` the price after it. `OrderService` prices each line with `Support\PhasePrices` (locking the product while it counts) and keeps the phase in `order_lines.price_phase`, so an order keeps its price and "the first 50" counts only units sold at the early price. `Support\EarlyBird` gives other modules the same form fields, rules and checks (event tickets use it).
 
 ## Which discount applies
 
