@@ -5,6 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Iquesters\Foundation\Database\SchemaHardening;
+use Iquesters\Foundation\Support\Author;
 
 /**
  * No JSON in order lines (team rule: entity tables have normal columns only, a list its own
@@ -54,7 +56,7 @@ return new class extends Migration
         if (! Schema::hasColumn('order_lines', 'meta')) {
             return;
         }
-        Schema::table('order_lines', function (Blueprint $table) {
+        SchemaHardening::addColumns('order_lines', function (Blueprint $table) {
             $table->string('price_phase', 60)->nullable()->after('line_total');
             $table->string('discount_code', 40)->nullable()->after('price_phase');
         });
@@ -94,9 +96,11 @@ return new class extends Migration
             $rows[] = [
                 'ref_parent' => $line->id, 'meta_key' => mb_substr((string) $key, 0, 191),
                 'meta_value' => is_bool($value) ? ($value ? '1' : '0') : (string) $value,
-                'status' => 'active', 'created_at' => $now, 'updated_at' => $now,
+                'status' => 'active', 'created_at' => $now, 'updated_at' => $now, ...Author::system(),
             ];
         }
+        // Again after a stop halfway: its metas once.
+        DB::table('order_line_metas')->where('ref_parent', $line->id)->delete();
         if ($rows) {
             DB::table('order_line_metas')->insert($rows);
         }

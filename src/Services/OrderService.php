@@ -2,7 +2,6 @@
 
 namespace Iquesters\Commerce\Services;
 
-use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
 use Iquesters\Commerce\Enums\Module;
 use Iquesters\Commerce\Events\OrderPaid;
@@ -15,6 +14,7 @@ use Iquesters\Commerce\Models\ProductDiscount;
 use Iquesters\Commerce\Support\CodeDiscount;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Support\PhasePrices;
+use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
@@ -346,7 +346,7 @@ class OrderService
                 'discount_code' => $code?->code(),
                 'total' => round($total, 2),
                 'currency' => $lines[0]['currency'] ?? $order->currency,
-                'updated_by' => $by,
+                'updated_by' => $by ?? Author::current(),
             ]);
             $money = fn ($v) => number_format((float) $v, 2);
             $note = trim('Changed: '.$money($before).' → '.$money($total).'. '.(string) ($options['note'] ?? '').($code ? ' '.$code->message((string) $order->currency) : ''));
@@ -395,7 +395,7 @@ class OrderService
             throw OrderException::for('order', "This order is {$order->statusLabel()}: payment details were sent, so it can't be unlocked.");
         }
         if ($order->payment_started_at !== null) {
-            $order->forceFill(['payment_started_at' => null, 'updated_by' => $by])->save();
+            $order->forceFill(['payment_started_at' => null, 'updated_by' => $by ?? Author::current()])->save();
             $this->history($order, $order->status, $order->status, 'Unlocked for changes.', $by);
         }
 

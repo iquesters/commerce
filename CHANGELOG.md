@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (22 Dec): after the review
+- **An order changed or unlocked without `by`** names the person signed in, or the system (0), as who changed it.
+- Notes on a line are read back as text (`true` is `"1"`).
+
+### Fixed (22 Dec): updating the database
+- **The conversion of early bird prices and order lines can run again after it stopped halfway** (`php artisan migrate`): nothing is lost and nothing is there twice.
+
 ### Added (22 Dec): a new version doesn't break a payment
 - **The time to pay an order stands still** while a new version goes live, and goes on afterwards.
 

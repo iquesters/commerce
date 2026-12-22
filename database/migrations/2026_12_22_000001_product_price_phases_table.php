@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -44,13 +45,15 @@ return new class extends Migration
     {
         $phases = json_decode((string) $product->price_phases, true);
         $now = now();
+        // Again after a stop halfway: its phases once.
+        DB::table('product_price_phases')->where('product_id', $product->id)->delete();
         foreach (array_values(array_filter(is_array($phases) ? $phases : [], fn ($p) => is_array($p) && is_numeric($p['price'] ?? null))) as $position => $phase) {
             DB::table('product_price_phases')->insert([
                 'product_id' => $product->id,
                 'position' => $position,
                 'label' => mb_substr(trim((string) ($phase['label'] ?? '')) ?: 'Early bird', 0, 60),
                 'price' => round((float) $phase['price'], 2),
-                'until' => empty($phase['until']) ? null : \Illuminate\Support\Carbon::parse((string) $phase['until'], 'UTC')->utc()->format('Y-m-d H:i:s'),
+                'until' => empty($phase['until']) ? null : Carbon::parse((string) $phase['until'], 'UTC')->utc()->format('Y-m-d H:i:s'),
                 'first' => (int) ($phase['first'] ?? 0) > 0 ? (int) $phase['first'] : null,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -68,7 +71,7 @@ return new class extends Migration
             DB::table('products')->where('id', $productId)->update(['price_phases' => json_encode($rows->map(fn ($r) => [
                 'label' => $r->label,
                 'price' => (float) $r->price,
-                'until' => $r->until ? \Illuminate\Support\Carbon::parse($r->until, 'UTC')->format('Y-m-d\TH:i:s\Z') : null,
+                'until' => $r->until ? Carbon::parse($r->until, 'UTC')->format('Y-m-d\TH:i:s\Z') : null,
                 'first' => $r->first === null ? null : (int) $r->first,
             ])->values()->all(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
         }

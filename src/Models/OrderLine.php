@@ -2,11 +2,11 @@
 
 namespace Iquesters\Commerce\Models;
 
-use Iquesters\Foundation\Support\Author;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Arr;
+use Iquesters\Foundation\Support\Author;
 use Iquesters\Foundation\Support\Uid;
 
 /**
@@ -14,8 +14,8 @@ use Iquesters\Foundation\Support\Uid;
  * the product's own price, the discount, the price paid), so later price
  * changes don't change it. A bundle becomes one line per item (bundle_id).
  *
- * What the module selling it notes (meta) is read and written as an array, as before, but kept
- * without JSON (team rule): the early-bird step and the code are columns (price_phase,
+ * What the module selling it notes (meta) is read and written as an array, as before (every value
+ * is text now: true is "1"), but kept without JSON (team rule): the early-bird step and the code are columns (price_phase,
  * discount_code), the stock the order holds order_reservations ("_reserved", given on its first
  * line), the rest order_line_metas.
  */

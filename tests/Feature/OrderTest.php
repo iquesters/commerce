@@ -71,6 +71,8 @@ class OrderTest extends TestCase
 
         // Remove a guest: the place goes back.
         $this->orders()->change($changed, [['product' => $bundle, 'meta' => ['person' => 'Rahul']], ['product' => $pass, 'meta' => ['person' => 'Priya']]]);
+        $this->assertSame((int) auth()->id(), (int) $changed->fresh()->updated_by);
+        $this->assertNotNull($changed->fresh()->updated_by);
         $this->assertSame([2, '1200.00'], [(int) $pass->fresh()->stock_reserved, $changed->fresh()->total]);
 
         // "Continue to payment": no more changes.
@@ -89,6 +91,8 @@ class OrderTest extends TestCase
 
         $unlocked = $this->orders()->unlockPayment($order);
         $this->assertTrue($unlocked->isChangeable());
+        $this->assertSame(0, (int) $unlocked->fresh()->updated_by);
+        $this->assertNotNull($unlocked->fresh()->updated_by, 'nobody signed in: the system');
         $this->assertSame('Unlocked for changes.', $unlocked->histories()->get()->last()->note);
 
         // Payment details sent (under review): it stays.
