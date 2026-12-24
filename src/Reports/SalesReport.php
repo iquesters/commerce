@@ -86,18 +86,12 @@ class SalesReport extends Report
 
     public function filters(ReportScope $scope): array
     {
-        $filters = [
+        return [
             'type' => ['label' => 'Type', 'all' => 'All types', 'sql' => 'order_lines.product_type', 'options' => array_map(fn ($t) => $t[0], $this->types())],
             'status' => ['label' => 'Status', 'all' => 'All statuses', 'sql' => 'orders.status', 'options' => Order::LABELS],
             'item' => ['label' => 'Item', 'all' => 'All items', 'sql' => 'order_lines.description', 'options' => $this->query($scope)
                 ->select('order_lines.description')->distinct()->orderBy('order_lines.description')->limit(200)->pluck('description', 'description')->all()],
         ];
-        if (count($scope->organisationIds) > 1) {
-            $filters['organisation'] = ['label' => 'Organisation', 'all' => 'All organisations', 'sql' => 'organisations.uid',
-                'options' => DB::table('organisations')->whereIn('id', $scope->organisationIds)->orderBy('name')->pluck('name', 'uid')->all()];
-        }
-
-        return $filters;
     }
 
     public function quickFilters(): array

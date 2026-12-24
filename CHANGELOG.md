@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (24 Dec): the organisation is chosen only at the top
+- **The Sales report has no Organisation filter any more**: with one organisation chosen at the top it shows that one, with *All organisations* every one, and the Organisation column says which.
+
 ### Fixed (22 Dec): after the review
 - **An order changed or unlocked without `by`** names the person signed in, or the system (0), as who changed it.
 - Notes on a line are read back as text (`true` is `"1"`).
