@@ -68,7 +68,7 @@ class ReportsTest extends TestCase
         $this->assertEquals([1000, 1000, 1, 1], [$totals->t_paid, $totals->t_all, $totals->t_items, $totals->t_orders]);
         $this->assertSame(['Annual membership' => 'Annual membership'], $report->filters($scope)['item']['options']);
         $this->assertArrayNotHasKey('organisation', $report->filters($scope));
-        $this->assertArrayHasKey('organisation', $report->filters(new ReportScope([$mine->id, 2])));
+        $this->assertArrayNotHasKey('organisation', $report->filters(new ReportScope([$mine->id, 2])), 'chosen at the top of the page');
         $this->assertCount(3, $report->cards($scope));
         foreach ($report->charts() as $chart) {
             $this->assertArrayHasKey($chart['total'], $report->totals());
