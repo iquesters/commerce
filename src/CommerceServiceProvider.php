@@ -2,15 +2,16 @@
 
 namespace Iquesters\Commerce;
 
-use Iquesters\Commerce\Models\Order;
 use Illuminate\Support\Facades\DB;
-use Iquesters\Foundation\Support\Deploying;
+use Iquesters\Commerce\Models\Order;
 use Iquesters\Commerce\Reports\CommerceNumbers;
 use Iquesters\Commerce\Reports\SalesReport;
 use Iquesters\Commerce\Support\AccountData;
+use Iquesters\Commerce\Support\CommerceNotifications;
 use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Reporting\DashboardNumbers;
 use Iquesters\Foundation\Reporting\Report;
+use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Foundation\Support\Uid;
 use Iquesters\Foundation\System\Providers\BaseServiceProvider;
 
@@ -55,5 +56,8 @@ class CommerceServiceProvider extends BaseServiceProvider
             'discount_deleted' => 'Deleted a discount',
             'order_cancelled' => 'Cancelled an order',
         ]);
+
+        // Its message: an admin cancelled an order.
+        CommerceNotifications::register();
     }
 }
