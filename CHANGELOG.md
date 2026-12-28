@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (28 Dec): the buyer hears that an order is cancelled
+- **An admin cancels an order: its buyer gets a message** (`commerce.order.cancelled`), by email until the organisation changes it in *Notification settings*. Not for an order of another module's record, such as a registration (`ref_id`): that module tells the person.
+- It fires foundation's hook `commerce.order.cancelled`. Needs foundation 2.9; with `iquesters/notifications`, 1.5.
+
 ### Changed (24 Dec): the organisation is chosen only at the top
 - **The Sales report has no Organisation filter any more**: with one organisation chosen at the top it shows that one, with *All organisations* every one, and the Organisation column says which.
 

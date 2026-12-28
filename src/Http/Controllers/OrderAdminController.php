@@ -12,6 +12,8 @@ use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Support\ProductAccess;
 use Iquesters\Foundation\Activity\ActivityLog;
+use Iquesters\Foundation\Support\Hook;
+use Iquesters\Foundation\Support\LocalTime;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Organisation\Models\Organisation;
 use Iquesters\Organisation\Support\OrganisationContext;
@@ -89,7 +91,7 @@ class OrderAdminController extends Controller
         $from = $order->status;
 
         try {
-            $this->orders->cancel($order, $data['reason'], (int) $request->user()->id);
+            $cancelled = $this->orders->cancel($order, $data['reason'], (int) $request->user()->id);
         } catch (OrderException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage(), 'errors' => $e->errors ?: ['reason' => [$e->getMessage()]]], 422);
         }
@@ -97,6 +99,7 @@ class OrderAdminController extends Controller
         // order's history, and in the activity log as what they are.
         ActivityLog::recordChange('commerce.order_cancelled', $order, ['status' => [$from, Order::STATUS_CANCELLED]],
             ['order' => $order->reference, 'total' => $order->total, 'currency' => $order->currency]);
+        Hook::fire('commerce.order.cancelled', $cancelled, ['by' => 'admin']);
 
         return response()->json(['success' => true, 'message' => 'Order cancelled; its stock is free again.']);
     }
@@ -136,8 +139,8 @@ class OrderAdminController extends Controller
             'status_label' => $order->statusLabel(),
             'source' => $order->source,
             'lines' => $order->lines_count ?? $order->lines()->count(),
-            'created_at' => (\Iquesters\Foundation\Support\LocalTime::show($order->created_at, 'datetime') ?: null),
-            'paid_at' => (\Iquesters\Foundation\Support\LocalTime::show($order->paid_at, 'datetime') ?: null),
+            'created_at' => (LocalTime::show($order->created_at, 'datetime') ?: null),
+            'paid_at' => (LocalTime::show($order->paid_at, 'datetime') ?: null),
             'can_cancel' => $order->canMoveTo(Order::STATUS_CANCELLED) ? '1' : '0',
         ];
     }

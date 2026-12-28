@@ -56,6 +56,8 @@ A discount for one thing of your module (one event's tickets) has `ref_type` / `
 
 Every move is in `order_status_histories` and fires `OrderStatusChanged($order, $from, $to, $note)`.
 
+An admin who cancels an order on the Orders page also fires the hook `commerce.order.cancelled` (foundation `Support\Hook`), with the order and `by` (`admin`). Its message to the buyer is in `Support\CommerceNotifications`. An order with a `ref_id` belongs to your module's record: it gets no message from commerce, so tell the person yourself.
+
 ## Reacting to a paid order
 
 ```php
