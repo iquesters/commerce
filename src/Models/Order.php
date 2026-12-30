@@ -40,6 +40,15 @@ class Order extends Model
         self::STATUS_CANCELLED => 'Cancelled',
     ];
 
+    /** Each status's badge: a variant of user-interface's badge component. */
+    public const TONES = [
+        self::STATUS_AWAITING_PAYMENT => 'waiting',
+        self::STATUS_UNDER_REVIEW => 'waiting',
+        self::STATUS_PAID => 'approved',
+        self::STATUS_REJECTED => 'cancel',
+        self::STATUS_CANCELLED => 'cancel',
+    ];
+
     /** Allowed moves. */
     public const MOVES = [
         self::STATUS_AWAITING_PAYMENT => [self::STATUS_UNDER_REVIEW, self::STATUS_PAID, self::STATUS_CANCELLED],

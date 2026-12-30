@@ -14,6 +14,7 @@ use Iquesters\Foundation\Reporting\Report;
 use Iquesters\Foundation\Support\Deploying;
 use Iquesters\Foundation\Support\Uid;
 use Iquesters\Foundation\System\Providers\BaseServiceProvider;
+use Iquesters\UserInterface\Support\RecordComponents;
 
 class CommerceServiceProvider extends BaseServiceProvider
 {
@@ -56,6 +57,13 @@ class CommerceServiceProvider extends BaseServiceProvider
             'discount_deleted' => 'Deleted a discount',
             'order_cancelled' => 'Cancelled an order',
         ]);
+
+        // What its lists show for a record, in a row and opened (records/{type}/{summary|details}).
+        $components = $this->app->make(RecordComponents::class);
+        $components->register('product.summary', 'commerce::records.product.summary', 'summary', 'Product (status badge, type, price, stock)');
+        $components->register('product.details', 'commerce::records.product.details', 'details', 'Product with its price, stock and a bundle\'s products');
+        $components->register('order.summary', 'commerce::records.order.summary', 'summary', 'Order (reference, status badge, buyer, total)');
+        $components->register('order.details', 'commerce::records.order.details', 'details', 'Order with its items, buyer and history');
 
         // Its message: an admin cancelled an order.
         CommerceNotifications::register();

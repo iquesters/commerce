@@ -148,4 +148,41 @@ class ProductAdminTest extends TestCase
         $donation->setMetaValue(Product::META_DONATION_AMOUNTS, '500, 1000');
         $this->assertSame(500.0, $donation->fresh()->highlightedAmount());
     }
+
+    public function test_a_product_in_the_list_and_opened(): void
+    {
+        $organisation = $this->makeOrganisation('Alpha');
+        $this->actingAs($this->memberOf($organisation, 'admin'));
+        $pass = $this->makeProduct($organisation, ['name' => 'Pass', 'type' => 'ticket', 'price' => 600, 'track_stock' => true, 'stock_quantity' => 50]);
+        $bundle = $this->makeProduct($organisation, ['name' => 'Pack', 'type' => 'bundle', 'price' => 500, 'status' => 'inactive']);
+        $bundle->bundleItems()->create(['product_id' => $pass->id, 'quantity' => 2, 'price_in_bundle' => 250, 'sort' => 0]);
+        $gift = $this->makeProduct($organisation, ['name' => 'Gift', 'type' => 'donation', 'custom_amount' => true, 'min_amount' => 100, 'visibility' => Product::VISIBILITY_PRIVATE]);
+        $gift->setMetaValue(Product::META_DONATION_AMOUNTS, '500, 1,000');
+        $gift->setMetaValue(Product::META_DONATION_HIGHLIGHT, '1000');
+
+        $rows = collect($this->getJson('/products/data')->assertOk()->json('response_schema.data'))->keyBy('name');
+        $this->assertSame(['Active', 'active', 'Ticket', 'INR 600.00', '50 of 50 left'], [$rows['Pass']['status_label'], $rows['Pass']['status_tone'], $rows['Pass']['type_label'], $rows['Pass']['price_now_label'], $rows['Pass']['stock_label']]);
+        $this->assertSame(['Inactive', 'inactive'], [$rows['Pack']['status_label'], $rows['Pack']['status_tone']]);
+        $this->assertArrayNotHasKey('items_list', $rows['Pack']);
+
+        $opened = fn (Product $product) => $this->getJson("/products/data/{$product->uid}")->assertOk()->json('response_schema.data');
+        $this->assertSame([['icon' => 'ticket', 'name' => '2 × Pass', 'price_label' => 'INR 500.00', 'full_label' => 'INR 1,200.00']], $opened($bundle)['items_list']);
+        // How long each product in it is valid is said there, not here.
+        $this->assertNull($opened($bundle)['valid_label']);
+        $record = $opened($gift);
+        $this->assertSame(['Any amount', '₹100 or more', '₹500, ₹1,000', '₹1,000', 'Only admins can give it'],
+            [$record['price_now_label'], $record['limits_label'], $record['suggested_label'], $record['highlight_label'], $record['visibility_label']]);
+        $this->assertSame(['success', 'Always (no end)', null], [$opened($pass)['sale_colour'], $opened($pass)['valid_label'], $opened($pass)['early_label']]);
+        // The form's own values stay beside them.
+        $this->assertSame('ticket', $opened($pass)['type']);
+    }
+
+    public function test_the_list_and_the_form_name_their_components(): void
+    {
+        $this->seed(\Iquesters\Commerce\Database\Seeders\CommerceSeeder::class);
+
+        $this->assertSame('product.summary', \Iquesters\UserInterface\Models\TableSchema::query()->where('slug', 'product-table')->sole()->schema['row_component']);
+        $this->assertSame('product.details', \Iquesters\UserInterface\Models\FormSchema::query()->where('slug', 'product-details')->sole()->schema['modes']['view']['component']);
+        $this->assertSame('/products/data/{uid}', \Iquesters\UserInterface\Models\FormSchema::query()->where('slug', 'product-details')->sole()->schema['dataEndpoint']);
+    }
 }
