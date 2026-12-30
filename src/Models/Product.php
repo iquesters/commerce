@@ -31,6 +31,9 @@ class Product extends Model
 
     public const TYPES = ['membership', 'ticket', 'bundle', 'merchandise', 'donation', 'other'];
 
+    /** Each type's icon (Font Awesome) where a product is shown; another type: box. */
+    public const ICONS = ['membership' => 'id-card', 'ticket' => 'ticket', 'bundle' => 'layer-group', 'merchandise' => 'shirt', 'donation' => 'hand-holding-heart'];
+
     public const STATUS_ACTIVE = 'active';
 
     public const STATUS_INACTIVE = 'inactive';

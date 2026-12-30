@@ -5,6 +5,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (30 Dec): products are easier to read
+- **The Products list** shows each product with a coloured status badge, its type, its price now, whether it is on sale and what is left (record component `product.summary`).
+- **An opened product** (`product.details`, the view mode of the form `product-details`) shows every detail: price, stock and sale as coloured tiles, the price for now, what is in a bundle with each price, about, a donation's amounts and why to give, who can buy it, how long it is valid, the sale dates and the SKU. *Edit* opens the form as before.
+- `/products/data` has `status_label`, `status_tone`, `type_label` and `price_now_label`; one product also what `Support\ProductCard::details()` gives. The form has a `dataEndpoint`. The list reads its products' metas and prices in one query each.
+
+### Changed (30 Dec): orders are easier to read
+- **The Orders list** shows each order as a card: the reference with a coloured status badge, the buyer, the total, how many items and when (record component `order.summary`).
+- **An opened order** (`order.details`) shows in sections, each with its icon: the buyer with phone and email to tap, each item with its price, who it is for and its discount, the payment in its status' colour, where it came from, its discount code, note and dates, and what happened when. What the selling module noted on an item is under *More about this item*, without ids.
+- `/orders/data/{uid}` has `items`, `history`, `subtotal_label` and `discount_label`; rows have `status_tone` and `lines_label`.
+- Needs user-interface 2.16. The seeder gives them to a list made earlier; what an admin set stays.
+
 ### Added (28 Dec): the buyer hears that an order is cancelled
 - **An admin cancels an order: its buyer gets a message** (`commerce.order.cancelled`), by email until the organisation changes it in *Notification settings*. Not for an order of another module's record, such as a registration (`ref_id`): that module tells the person.
 - It fires foundation's hook `commerce.order.cancelled`. Needs foundation 2.9; with `iquesters/notifications`, 1.5.

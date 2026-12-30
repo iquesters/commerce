@@ -11,6 +11,9 @@ use Iquesters\Commerce\Services\OrderService;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Tests\TestCase;
 use Iquesters\Organisation\Models\Organisation;
+use Illuminate\Support\Str;
+use Iquesters\Commerce\Database\Seeders\CommerceSeeder;
+use Iquesters\UserInterface\Support\RecordComponents;
 
 /** Orders: bundles, references, sale windows, visibility, amounts, stock and statuses. */
 class OrderTest extends TestCase
@@ -292,5 +295,57 @@ class OrderTest extends TestCase
 
         $this->postJson("/orders/{$order->uid}/cancel", ['reason' => 'Duplicate'])->assertOk();
         $this->assertSame(Order::STATUS_CANCELLED, $order->fresh()->status);
+    }
+
+    public function test_an_order_reads_as_a_card_in_the_list_and_opened(): void
+    {
+        $organisation = $this->makeOrganisation();
+        [, , $bundle] = $this->meetProducts($organisation);
+        $this->actingAs($this->memberOf($organisation, 'admin'));
+        $uid = (string) Str::uuid7();
+        $order = $this->orders()->create($organisation, ['name' => 'Ann', 'phone' => '+91 98000 00001'], [
+            ['product' => $bundle, 'meta' => ['person' => 'Rahul Sen', 'role' => 'guest', 'email' => 'rahul@example.test', 'ticket' => $bundle->name, 'user_id' => 7, 'registration' => $uid, 'details' => ['year' => '2021']]],
+        ]);
+
+        $row = $this->getJson('/orders/data')->assertOk()->json('response_schema.data.0');
+        $this->assertSame(['waiting', '2 items', 'Ann'], [$row['status_tone'], $row['lines_label'], $row['buyer_name']]);
+        $this->assertArrayNotHasKey('items', $row);
+
+        $opened = $this->getJson("/orders/data/{$order->uid}")->assertOk()->json('response_schema.data');
+        $this->assertCount(2, $opened['items']);
+        foreach ($opened['items'] as $item) {
+            $this->assertSame('Rahul Sen', $item['for']);
+            // Only what people read: no ids, no lists, nothing twice (the bundle's name); an email as it was typed.
+            $this->assertSame([['label' => 'Role', 'value' => 'Guest'], ['label' => 'Email', 'value' => 'rahul@example.test']], $item['notes']);
+            $this->assertSame($bundle->name, $item['bundle']);
+        }
+        $this->assertSame((float) $order->discount_total > 0, $opened['discount_label'] !== null);
+        $this->assertSame(['Awaiting payment', 'hourglass-half', 'warning'], [$opened['history'][0]['label'], $opened['history'][0]['icon'], $opened['history'][0]['colour']]);
+        // The payment in its status' colour; an item with its kind's icon.
+        $this->assertSame('warning', $opened['payment_colour']);
+        $this->assertEqualsCanonicalizing(['ticket', 'id-card'], array_column($opened['items'], 'icon'));
+        $this->assertSame(Order::STATUSES, array_keys(Order::TONES));
+    }
+
+    public function test_the_orders_list_uses_its_components_also_one_made_earlier(): void
+    {
+        $this->seed(CommerceSeeder::class);
+        $table = fn () => DB::table('table_schemas')->where('slug', CommerceSeeder::ORDER_TABLE);
+        $schema = json_decode($table()->value('schema'), true);
+        $this->assertSame(['order.summary', ['component' => 'order.details']], [$schema['row_component'], $schema['record'][0]]);
+        foreach (['order.summary' => 'summary', 'order.details' => 'details'] as $key => $kind) {
+            $this->assertSame($kind, app(RecordComponents::class)->all()[$key]['kind']);
+            preg_match('/data-component-bindings>(.*?)<\/script>/s', app(RecordComponents::class)->template($key)['html'], $found);
+            $this->assertIsArray(json_decode($found[1], true), $key);
+            $this->assertStringContainsString('class="badge text-bg-__TONE__', json_decode($found[1], true)['__STATUS__']['template']);
+        }
+
+        // As a live site has it: no row component, the order as a page part.
+        $earlier = $schema;
+        unset($earlier['row_component']);
+        $earlier['record'][0] = ['html' => '/orders/{uid}/summary', 'title' => 'Order'];
+        $table()->update(['schema' => json_encode($earlier)]);
+        $this->seed(CommerceSeeder::class);
+        $this->assertEquals($schema, json_decode($table()->value('schema'), true));
     }
 }

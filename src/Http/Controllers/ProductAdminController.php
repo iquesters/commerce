@@ -16,6 +16,7 @@ use Iquesters\Commerce\Models\ProductDiscount;
 use Iquesters\Commerce\Support\CommerceActivity;
 use Iquesters\Commerce\Support\EarlyBird;
 use Iquesters\Commerce\Support\ProductAccess;
+use Iquesters\Commerce\Support\ProductCard;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
@@ -35,7 +36,7 @@ class ProductAdminController extends Controller
 
     public function products(Request $request): JsonResponse
     {
-        $query = $this->scoped($request, Product::query())->with('organisation:id,name');
+        $query = $this->scoped($request, Product::query())->with(['organisation:id,name', 'metas', 'phases']);
 
         if ($search = trim((string) $request->query('search', ''))) {
             $like = '%'.addcslashes($search, '%_\\').'%';
@@ -55,7 +56,9 @@ class ProductAdminController extends Controller
 
     public function product(Request $request, string $uid): JsonResponse
     {
-        return ApiResponse::success($this->productRow($this->findProduct($request, $uid)));
+        $product = $this->findProduct($request, $uid);
+
+        return ApiResponse::success($this->productRow($product) + ProductCard::details($product));
     }
 
     public function storeProduct(Request $request): JsonResponse
@@ -426,6 +429,7 @@ class ProductAdminController extends Controller
             'price_label' => $product->custom_amount ? 'Any amount' : $product->currency.' '.number_format($product->priceNow(), 2).($product->phaseNow() ? ' ('.$product->phaseText().')' : ''),
             'sku' => $product->sku,
             'status' => $product->status,
+            ...ProductCard::row($product),
             'kind' => $product->kind,
             'visibility' => $product->visibility,
             'validity' => $product->validity,

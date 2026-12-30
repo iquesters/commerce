@@ -12,6 +12,7 @@ use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Models\Module;
 use Spatie\Permission\Models\Role;
 use Iquesters\Foundation\Support\Uid;
+use Iquesters\UserInterface\Support\TableComponents;
 
 class CommerceSeeder extends BaseSeeder
 {
@@ -28,6 +29,9 @@ class CommerceSeeder extends BaseSeeder
     public const ORDER_CANCEL_FORM = 'order-cancel';
 
     public const ORDER_TABLE = 'order-table';
+
+    /** What the Orders list shows for an opened order: the order, then (while it can be) cancelling it. */
+    private const ORDER_DETAILS = ['component' => 'order.details'];
 
     protected string $moduleName = 'commerce';
 
@@ -51,6 +55,7 @@ class CommerceSeeder extends BaseSeeder
                         // Rows from the product module (limited to the organisations the user manages).
                         'data_url' => '/products/data',
                         'create' => ['form' => self::PRODUCT_FORM, 'label' => 'Add product'],
+                        'row_component' => 'product.summary',
                         'dt-options' => [
                             'columns' => [
                                 ['data' => 'name', 'title' => 'Name', 'visible' => true, 'link' => true, 'form-schema-uid' => self::PRODUCT_FORM],
@@ -109,8 +114,9 @@ class CommerceSeeder extends BaseSeeder
                         'entity' => 'orders',
                         'history' => true,
                         'data_url' => '/orders/data',
+                        'row_component' => 'order.summary',
                         'record' => [
-                            ['html' => '/orders/{uid}/summary', 'title' => 'Order'],
+                            self::ORDER_DETAILS,
                             ['form' => self::ORDER_CANCEL_FORM, 'mode' => 'edit', 'title' => 'Cancel the order', 'when' => ['can_cancel' => '1']],
                         ],
                         'dt-options' => [
@@ -163,6 +169,10 @@ class CommerceSeeder extends BaseSeeder
         $this->upsertForm(self::PRODUCT_FORM, 'Product', self::productForm());
         $this->upsertForm(self::DISCOUNT_FORM, 'Discount', self::discountForm());
         $this->upsertForm(self::ORDER_CANCEL_FORM, 'Cancel order', self::orderCancelForm());
+
+        // A list made before its components gets them (what an admin set stays).
+        TableComponents::give('product-table', 'product.summary');
+        TableComponents::give(self::ORDER_TABLE, 'order.summary', [[['html' => '/orders/{uid}/summary', 'title' => 'Order'], self::ORDER_DETAILS]]);
     }
 
     public static function productForm(): array
@@ -171,12 +181,15 @@ class CommerceSeeder extends BaseSeeder
 
         return [
             'defaultFieldSize' => 'auto',
+            // Opened from the list: the whole product, not only its row.
+            'dataEndpoint' => '/products/data/{uid}',
             'submitButtonLabel' => 'Save',
             'modes' => [
                 'create' => ['endpoint' => '/products', 'method' => 'POST'],
                 'edit' => ['endpoint' => '/products/{uid}', 'method' => 'PUT', 'allowDelete' => false],
                 // Products are switched off (status), not deleted: sales may point at them.
-                'view' => ['allowDelete' => false],
+                // Opened, a product shows as the component; Edit shows these fields.
+                'view' => ['component' => 'product.details', 'allowDelete' => false],
             ],
             'fields' => [
                 ['id' => 'product', 'type' => 'section', 'label' => 'Product', 'description' => 'What it is and who sells it.'],

@@ -6,9 +6,11 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Iquesters\Commerce\Models\Order;
 use Iquesters\Commerce\Services\OrderService;
+use Iquesters\Commerce\Support\OrderDetails;
 use Iquesters\Commerce\Support\OrderException;
 use Iquesters\Commerce\Support\ProductAccess;
 use Iquesters\Foundation\Activity\ActivityLog;
@@ -72,10 +74,12 @@ class OrderAdminController extends Controller
 
     public function record(Request $request, string $uid): JsonResponse
     {
-        return ApiResponse::success($this->row($this->find($request, $uid)));
+        $order = $this->find($request, $uid);
+
+        return ApiResponse::success($this->row($order) + OrderDetails::of($order));
     }
 
-    /** Record section: the lines (own price, discount, paid) and the history. */
+    /** The order as a page part, for a list whose admin kept it (the component order.details shows it now). */
     public function summary(Request $request, string $uid): View
     {
         $order = $this->find($request, $uid)->load(['lines', 'histories']);
@@ -137,8 +141,10 @@ class OrderAdminController extends Controller
             'total_label' => $order->currency.' '.number_format((float) $order->total, 2),
             'status' => $order->status,
             'status_label' => $order->statusLabel(),
+            'status_tone' => Order::TONES[$order->status] ?? 'unknown',
             'source' => $order->source,
-            'lines' => $order->lines_count ?? $order->lines()->count(),
+            'lines' => $lines = (int) ($order->lines_count ?? $order->lines()->count()),
+            'lines_label' => $lines.' '.Str::plural('item', $lines),
             'created_at' => (LocalTime::show($order->created_at, 'datetime') ?: null),
             'paid_at' => (LocalTime::show($order->paid_at, 'datetime') ?: null),
             'can_cancel' => $order->canMoveTo(Order::STATUS_CANCELLED) ? '1' : '0',
