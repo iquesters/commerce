@@ -166,7 +166,9 @@ class ProductAdminTest extends TestCase
         $this->assertArrayNotHasKey('items_list', $rows['Pack']);
 
         $opened = fn (Product $product) => $this->getJson("/products/data/{$product->uid}")->assertOk()->json('response_schema.data');
-        $this->assertSame([['icon' => 'ticket', 'name' => '2 × Pass', 'price_label' => 'INR 250.00', 'full_label' => 'INR 600.00']], $opened($bundle)['items_list']);
+        $this->assertSame([['icon' => 'ticket', 'name' => '2 × Pass', 'price_label' => 'INR 500.00', 'full_label' => 'INR 1,200.00']], $opened($bundle)['items_list']);
+        // How long each product in it is valid is said there, not here.
+        $this->assertNull($opened($bundle)['valid_label']);
         $record = $opened($gift);
         $this->assertSame(['Any amount', '₹100 or more', '₹500, ₹1,000', '₹1,000', 'Only admins can give it'],
             [$record['price_now_label'], $record['limits_label'], $record['suggested_label'], $record['highlight_label'], $record['visibility_label']]);

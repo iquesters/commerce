@@ -56,7 +56,12 @@ final class OrderDetails
 
     private static function item(OrderLine $line, callable $money): array
     {
-        $notes = collect((array) $line->meta)->except(['_reserved', 'bundle']);
+        $notes = collect((array) $line->meta)->except(['_reserved', 'bundle', 'member_details']);
+        // What a buyer of a membership gave (e.g. the school they completed), in one line.
+        $member = ((array) $line->meta)['member_details']['summary'] ?? null;
+        if (is_string($member) && $member !== '') {
+            $notes['member_details'] = $member;
+        }
         $person = collect(self::PERSON_NOTES)->map(fn ($key) => $notes[$key] ?? null)->first(fn ($v) => is_string($v) && $v !== '' && ! is_numeric($v));
         $full = (float) $line->unit_price * (int) $line->quantity;
 
@@ -66,7 +71,8 @@ final class OrderDetails
             'count_label' => $line->quantity.' × '.$money($line->unit_price),
             'total_label' => $money($line->line_total),
             'full_label' => (float) $line->discount > 0 ? $money($full) : null,
-            'off_label' => (float) $line->discount > 0 ? $money($line->discount) : null,
+            // Kept for one piece; the prices beside it are for all of them.
+            'off_label' => (float) $line->discount > 0 ? $money((float) $line->discount * (int) $line->quantity) : null,
             'for' => $person,
             'bundle' => is_string($line->meta['bundle'] ?? null) ? $line->meta['bundle'] : null,
             'valid_label' => $line->valid_until ? trim(LocalTime::date($line->valid_from).' – '.LocalTime::date($line->valid_until), ' –') : null,

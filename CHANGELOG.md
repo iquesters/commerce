@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (30 Dec): after the review
+- **An opened order's item with more than one piece** shows its discount for all of them, like the prices beside it; it showed one piece's. The same in an opened bundle: the prices of "2 × Pass" are for two.
+- **What a buyer of a membership gave** (`member_details.summary`, e.g. the school they completed) shows on the item again.
+- An opened bundle no longer says how long it is valid: each product in it has its own time.
+
 ### Changed (30 Dec): products are easier to read
 - **The Products list** shows each product with a coloured status badge, its type, its price now, whether it is on sale and what is left (record component `product.summary`).
 - **An opened product** (`product.details`, the view mode of the form `product-details`) shows every detail: price, stock and sale as coloured tiles, the price for now, what is in a bundle with each price, about, a donation's amounts and why to give, who can buy it, how long it is valid, the sale dates and the SKU. *Edit* opens the form as before.

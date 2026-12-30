@@ -46,16 +46,18 @@ final class ProductCard
             'items_list' => $product->isBundle() ? $product->bundleItems()->with('product:id,name,price,type')->get()->map(fn ($item) => [
                 'icon' => Product::ICONS[$item->product?->type] ?? 'box',
                 'name' => ($item->quantity > 1 ? $item->quantity.' × ' : '').($item->product?->name ?? '—'),
-                'price_label' => self::money($product, $item->price_in_bundle),
+                // For all pieces of it, as its name says.
+                'price_label' => self::money($product, (float) $item->price_in_bundle * (int) $item->quantity),
                 // Its own price, when the bundle gives it for less.
-                'full_label' => $item->product && (float) $item->product->price > (float) $item->price_in_bundle ? self::money($product, $item->product->price) : null,
+                'full_label' => $item->product && (float) $item->product->price > (float) $item->price_in_bundle ? self::money($product, (float) $item->product->price * (int) $item->quantity) : null,
             ])->all() : [],
         ];
     }
 
     private static function validity(Product $product): ?string
     {
-        if ($product->kind === Product::KIND_PHYSICAL) {
+        // A bundle is sold as its products, each valid as long as it says itself.
+        if ($product->kind === Product::KIND_PHYSICAL || $product->isBundle()) {
             return null;
         }
         $text = $product->validityText();

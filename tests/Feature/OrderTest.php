@@ -297,6 +297,24 @@ class OrderTest extends TestCase
         $this->assertSame(Order::STATUS_CANCELLED, $order->fresh()->status);
     }
 
+    public function test_an_opened_order_counts_all_pieces_of_an_item_and_shows_the_member_details(): void
+    {
+        $organisation = $this->makeOrganisation();
+        $pass = $this->makeProduct($organisation, ['name' => 'Pass', 'type' => 'ticket', 'price' => 600]);
+        $pack = $this->makeProduct($organisation, ['name' => 'Pack', 'type' => 'bundle', 'price' => 500]);
+        $pack->bundleItems()->create(['product_id' => $pass->id, 'quantity' => 2, 'price_in_bundle' => 250, 'sort' => 0]);
+        $this->actingAs($this->memberOf($organisation, 'admin'));
+        $order = $this->orders()->create($organisation, ['name' => 'Ann'], [
+            ['product' => $pack, 'meta' => ['member_details' => ['summary' => 'ISC 2005', 'class_left' => ['12']]]],
+        ]);
+
+        $opened = $this->getJson("/orders/data/{$order->uid}")->assertOk()->json('response_schema.data');
+        $item = $opened['items'][0];
+        $this->assertSame(['2 × INR 600.00', 'INR 1,200.00', 'INR 700.00', 'INR 500.00'], [$item['count_label'], $item['full_label'], $item['off_label'], $item['total_label']]);
+        $this->assertSame(['INR 1,200.00', 'INR 700.00'], [$opened['subtotal_label'], $opened['discount_label']]);
+        $this->assertSame([['label' => 'Member Details', 'value' => 'ISC 2005']], $item['notes']);
+    }
+
     public function test_an_order_reads_as_a_card_in_the_list_and_opened(): void
     {
         $organisation = $this->makeOrganisation();
